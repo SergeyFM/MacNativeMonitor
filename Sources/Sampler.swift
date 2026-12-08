@@ -17,8 +17,11 @@ struct Sample {
 // Rolling history for the graphs (~2 minutes at 1 Hz).
 final class History {
     static let capacity = 120
+    static let maxFans = 8
     var cpuPct: [Double] = []
     var memPct: [Double] = []
+    var gpuUtilPct: [Double] = []
+    var gpuMemPct: [Double] = []
     var chipWatts: [Double] = []
     var cpuWatts: [Double] = []
     var gpuWatts: [Double] = []
@@ -26,7 +29,11 @@ final class History {
     var netTx: [Double] = []
     var diskRead: [Double] = []
     var diskWrite: [Double] = []
-    var temps: [Double] = []
+    var tempCPU: [Double] = []
+    var tempGPU: [Double] = []
+    /// Per-fan-index RPM history (v0.3): one ring buffer per fan, so the
+    /// fans graph can overlay every fan on one chart.
+    var fanRPM: [[Double]] = []
 
     func append(_ s: Sample) {
         func push(_ arr: inout [Double], _ v: Double?) {
@@ -35,6 +42,10 @@ final class History {
         }
         push(&cpuPct, s.cpu?.totalPct)
         push(&memPct, s.mem?.usedPct)
+        push(&gpuUtilPct, s.gpu?.utilPct)
+        if let g = s.gpu, g.allocBytes > 0 {
+            push(&gpuMemPct, Double(g.inUseBytes) / Double(g.allocBytes) * 100)
+        }
         push(&chipWatts, s.power?.chipWatts)
         push(&cpuWatts, s.power?.cpuWatts)
         push(&gpuWatts, s.power?.gpuWatts)
@@ -42,7 +53,17 @@ final class History {
         push(&netTx, s.net?.txBytesPerSec)
         push(&diskRead, s.disk?.readRate)
         push(&diskWrite, s.disk?.writeRate)
-        push(&temps, s.temp?.cpuMax ?? s.temp?.gpuMax)
+        push(&tempCPU, s.temp?.cpuMax)
+        push(&tempGPU, s.temp?.gpuMax)
+        if let fans = s.fans, !fans.isEmpty {
+            while fanRPM.count < min(fans.count, Self.maxFans) { fanRPM.append([]) }
+            for (i, f) in fans.prefix(Self.maxFans).enumerated() {
+                fanRPM[i].append(f.currentRPM)
+                if fanRPM[i].count > Self.capacity {
+                    fanRPM[i].removeFirst(fanRPM[i].count - Self.capacity)
+                }
+            }
+        }
     }
 }
 
@@ -163,7 +184,8 @@ enum SelfTest {
             ]
         }
         if let g = s.gpu {
-            out["gpu"] = ["allocGB": Double(g.allocBytes) / 1e9, "inUseGB": Double(g.inUseBytes) / 1e9]
+            out["gpu"] = ["allocGB": Double(g.allocBytes) / 1e9, "inUseGB": Double(g.inUseBytes) / 1e9,
+                          "utilPct": g.utilPct.map({ $0 as Any }) ?? NSNull()]
         }
         if let n = s.net {
             out["net"] = ["rxMBs": n.rxBytesPerSec / 1e6, "txMBs": n.txBytesPerSec / 1e6,

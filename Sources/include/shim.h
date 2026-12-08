@@ -239,13 +239,17 @@ static inline int MRDiskBytes(unsigned long long *rOut, unsigned long long *wOut
 
 // --- GPU --------------------------------------------------------------------
 
-// System memory the GPU has allocated / has in use, from the
-// "PerformanceStatistics" of the last AGXAccelerator (what nvtop shows;
-// port of macmon's gpu_memory()). Key names are configurable so the app
-// adapts to other GPU drivers; NULL/empty falls back to the Apple defaults.
+// System memory the GPU has allocated / has in use, plus (optionally) the
+// GPU busy percentage, from the "PerformanceStatistics" of the last
+// AGXAccelerator (what nvtop shows; port of macmon's gpu_memory()).
+// Key names are configurable so the app adapts to other GPU drivers;
+// NULL/empty falls back to the Apple defaults. utilKey/utilOut/utilSeen are
+// optional: pass utilKey = NULL (or "") and utilOut = NULL to skip utilization;
+// *utilSeen is set to 1 only when the utilization key was actually read.
 // 1 on success.
 static inline int MRGPUBytes(unsigned long long *allocOut, unsigned long long *usedOut,
-                             const char *allocKey, const char *usedKey) {
+                             const char *allocKey, const char *usedKey,
+                             const char *utilKey, unsigned long long *utilOut, int *utilSeen) {
     if (!allocOut || !usedOut) return 0;
     const char *ak = (allocKey && allocKey[0]) ? allocKey : "Alloc system memory";
     const char *uk = (usedKey && usedKey[0]) ? usedKey : "In use system memory";
@@ -264,6 +268,13 @@ static inline int MRGPUBytes(unsigned long long *allocOut, unsigned long long *u
             *allocOut = a;
             *usedOut = u;
             ok = 1; // keep last successful, like macmon's filter_map().last()
+            if (utilOut && utilKey && utilKey[0]) {
+                unsigned long long uv = 0;
+                if (MRDictGetU64(stats, utilKey, &uv)) {
+                    *utilOut = uv;
+                    if (utilSeen) *utilSeen = 1;
+                }
+            }
         }
         CFRelease(stats);
     }

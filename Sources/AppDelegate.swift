@@ -5,14 +5,16 @@ extension NSToolbarItem.Identifier {
     static let settingsButton = NSToolbarItem.Identifier("settingsButton")
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var vc: MainViewController!
     private var statusItem: NSStatusItem?
-    private var appearanceButton: NSButton?
+    private var appearanceItem: NSToolbarItem?
     private var settingsController: SettingsWindowController?
     private let sampler = Sampler()
     private var lastSample: Sample?
+    /// Debounced window-size persistence (v0.3).
+    private var resizeSaveWork: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let settings = SettingsStore.shared
@@ -20,7 +22,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
 
         vc = MainViewController()
         vc.history = sampler.history
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 760),
+        // v0.3: window size is persisted in settings.json (clamped to the
+        // sanity bounds in MonitorSettings) instead of a hardcoded rect.
+        let saved = settings.settings
+        let winW = saved.windowWidth
+        let winH = saved.windowHeight
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: winW, height: winH),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "Mac Native Monitor"
@@ -28,13 +35,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
         // autoresizing, instead of contentViewController's constraint-based
         // sizing (which collapsed the window to the view's zero frame).
         let contentView = vc.view
-        contentView.frame = NSRect(x: 0, y: 0, width: 460, height: 760)
+        contentView.frame = NSRect(x: 0, y: 0, width: winW, height: winH)
         contentView.autoresizingMask = [.width, .height]
         window.contentView = contentView
-        window.setContentSize(NSSize(width: 460, height: 760))
+        window.setContentSize(NSSize(width: winW, height: winH))
         window.center()
-        window.minSize = NSSize(width: 380, height: 480)
+        window.minSize = NSSize(width: MonitorSettings.minWindowWidth,
+                                height: MonitorSettings.minWindowHeight)
         window.isRestorable = false // settings live in settings.json, not window state
+        window.delegate = self      // resize → saveWindowSize (debounced)
 
         let toolbar = NSToolbar(identifier: "MainToolbar")
         toolbar.delegate = self
@@ -71,33 +80,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
         if note.userInfo?["interval"] as? Bool == true {
             sampler.reschedule(interval: SettingsStore.shared.settings.refreshInterval)
         }
+        // Widget flags (incl. the v0.3 menu-bar checkboxes) changed: refresh
+        // the status line immediately so toggles take effect without waiting
+        // for the next sample.
+        if note.userInfo?["widgets"] as? Bool == true, let s = lastSample {
+            updateStatusTitle(s)
+        }
+    }
+
+    // MARK: window delegate
+
+    /// v0.3: persist the window's content size (debounced) so the next launch
+    /// reopens at the size the user chose.
+    func windowDidResize(_ notification: Notification) {
+        resizeSaveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let window = self.window, let content = window.contentView else { return }
+            SettingsStore.shared.saveWindowSize(width: window.frame.width, height: content.frame.height)
+        }
+        resizeSaveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
     // MARK: toolbar
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        // v0.3: icon-only toolbar buttons — no text labels, standard small
+        // toolbar rendering (no custom views).
         switch itemIdentifier {
         case .appearanceToggle:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Appearance"
+            item.label = ""
             item.paletteLabel = "Appearance"
             item.toolTip = "Cycle system / dark / light appearance"
-            let btn = NSButton(title: "", target: self, action: #selector(cycleAppearance))
-            btn.bezelStyle = .texturedRounded
-            btn.imagePosition = .imageOnly
-            appearanceButton = btn
-            item.view = btn
+            item.image = NSImage(systemSymbolName: "circle.lefthalf.filled", accessibilityDescription: "Appearance")
+            item.target = self
+            item.action = #selector(cycleAppearance)
+            item.isBordered = true
+            appearanceItem = item
             return item
         case .settingsButton:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Settings"
+            item.label = ""
             item.paletteLabel = "Settings"
-            let btn = NSButton(title: "", target: self, action: #selector(openSettings))
-            btn.bezelStyle = .texturedRounded
-            btn.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")
-            btn.imagePosition = .imageOnly
-            item.view = btn
+            item.toolTip = "Settings"
+            item.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")
+            item.target = self
+            item.action = #selector(openSettings)
+            item.isBordered = true
             return item
         default:
             return nil
@@ -113,7 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
     }
 
     private func updateAppearanceButton() {
-        guard let btn = appearanceButton else { return }
+        guard let item = appearanceItem else { return }
         let mode = SettingsStore.shared.settings.appearance
         let symbol: String
         switch mode {
@@ -121,8 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
         case "light": symbol = "sun.max.fill"
         default: symbol = "circle.lefthalf.filled"
         }
-        btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Appearance")
-        btn.toolTip = "Appearance: \(mode) — click to cycle"
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Appearance")
+        item.toolTip = "Appearance: \(mode) — click to cycle"
     }
 
     @objc private func cycleAppearance() {
@@ -166,14 +197,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
         statusItem = item
     }
 
+    /// v0.3: the status line is assembled from the per-widget "Status bar"
+    /// checkboxes (Settings → Widgets). Defaults keep the v0.2 readout
+    /// (CPU / memory / temp / power); GPU, network, fans and disks are opt-in.
     private func updateStatusTitle(_ s: Sample) {
         guard let button = statusItem?.button else { return }
+        let widgets = SettingsStore.shared.settings.widgets
+        func on(_ id: String) -> Bool { widgets.first(where: { $0.id == id })?.menuBar ?? false }
         var parts: [String] = []
-        if let c = s.cpu { parts.append(String(format: "⚡%d%%", Int(c.totalPct.rounded()))) }
-        if let m = s.mem { parts.append(String(format: "▦%.0fG", Double(m.usedBytes) / 1e9)) }
-        if let t = s.temp, let v = t.cpuMax ?? t.gpuMax { parts.append(String(format: "🌡%d°", Int(v.rounded()))) }
-        if let p = s.power, let w = p.chipWatts { parts.append(String(format: "%.0fW", w)) }
-        button.title = parts.joined(separator: " ")
+        if on("cpu"), let c = s.cpu { parts.append(String(format: "⚡%d%%", Int(c.totalPct.rounded()))) }
+        if on("memory"), let m = s.mem { parts.append(String(format: "▦%.0fG", Double(m.usedBytes) / 1e9)) }
+        if on("gpu"), let g = s.gpu {
+            if let u = g.utilPct {
+                parts.append(String(format: "🎮%d%%", Int(u.rounded())))
+            } else {
+                parts.append(String(format: "🎮%.0fG", Double(g.inUseBytes) / 1e9))
+            }
+        }
+        if on("temps"), let t = s.temp, let v = t.cpuMax ?? t.gpuMax { parts.append(String(format: "🌡%d°", Int(v.rounded()))) }
+        if on("power"), let p = s.power, let w = p.chipWatts { parts.append(String(format: "%.0fW", w)) }
+        if on("network"), let n = s.net {
+            parts.append("↓\(Fmt.compact(n.rxBytesPerSec)) ↑\(Fmt.compact(n.txBytesPerSec))")
+        }
+        if on("fans"), let f = s.fans, !f.isEmpty {
+            let maxRpm = f.map(\.currentRPM).max() ?? 0
+            parts.append("🌀\(Fmt.compact(maxRpm))")
+        }
+        if on("disks"), let d = s.disk, let r = d.readRate, let w = d.writeRate {
+            parts.append("💾\(Fmt.compact(r))↓\(Fmt.compact(w))↑")
+        }
+        button.title = parts.isEmpty ? "—" : parts.joined(separator: " ")
     }
 
     // MARK: actions
@@ -188,9 +241,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
     }
 
     @objc private func showAbout() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Mac Native Monitor",
-            .applicationVersion: "0.2.0",
+            .applicationVersion: version,
         ])
     }
 }

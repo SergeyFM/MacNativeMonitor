@@ -7,6 +7,10 @@ import AppKit
 // different Mac (Intel vs Apple Silicon, different fan/temp key naming)
 // without a rebuild. Values are user-editable in Settings and travel with
 // the exported settings JSON.
+//
+// Decoding is deliberately forgiving (optional fields / decodeIfPresent)
+// so settings files written by older app versions keep loading: a missing
+// key falls back to the default instead of discarding the whole file.
 
 struct SensorConfig: Codable, Equatable {
     // SMC fan keys (AppleSMC user client, 80-byte param struct).
@@ -33,9 +37,12 @@ struct SensorConfig: Codable, Equatable {
     var powerDCSPrefix = "DCS"
     var powerGPUSRAMPrefix = "GPU SRAM"
 
-    // AGXAccelerator "PerformanceStatistics" keys for GPU memory.
+    // AGXAccelerator "PerformanceStatistics" keys.
     var gpuMemAllocKey = "Alloc system memory"
     var gpuMemInUseKey = "In use system memory"
+    /// GPU busy percentage key (v0.3). Optional so v0.2 settings files
+    /// (which lack the key) decode cleanly; nil means "use the default".
+    var gpuUtilKey: String? = "Device Utilization %"
 }
 
 // MARK: - Widgets
@@ -44,44 +51,103 @@ struct WidgetConfig: Codable, Equatable {
     var id: String
     var title: String
     var visible: Bool
+    /// v0.3: show this metric in the menu-bar status line.
+    var menuBar: Bool
+
+    enum CodingKeys: String, CodingKey { case id, title, visible, menuBar }
+
+    init(id: String, title: String, visible: Bool, menuBar: Bool = false) {
+        self.id = id
+        self.title = title
+        self.visible = visible
+        self.menuBar = menuBar
+    }
+
+    // Tolerant decode: v0.2 files have no `menuBar` key — fall back to the
+    // catalog default for that widget instead of failing the whole file.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        visible = try c.decodeIfPresent(Bool.self, forKey: .visible) ?? true
+        menuBar = try c.decodeIfPresent(Bool.self, forKey: .menuBar) ?? WidgetCatalog.defaultMenuBar(for: id)
+    }
 }
 
 enum WidgetCatalog {
     /// Canonical widget order/ids. Settings reference these; unknown ids in
     /// an imported file are ignored, missing ones are appended by the store.
-    static let all: [(id: String, title: String)] = [
-        ("system", "System"),
-        ("cpu", "CPU"),
-        ("memory", "Memory"),
-        ("gpu", "GPU"),
-        ("temps", "Temperatures"),
-        ("fans", "Fans"),
-        ("power", "Power"),
-        ("disks", "Disks"),
-        ("network", "Network"),
-        ("processes", "Processes"),
+    /// `menuBarDefault` is the initial value of the status-line checkbox.
+    static let all: [(id: String, title: String, menuBarDefault: Bool)] = [
+        ("system", "System", false),
+        ("cpu", "CPU", true),
+        ("memory", "Memory", true),
+        ("gpu", "GPU", false),
+        ("temps", "Temperatures", true),
+        ("fans", "Fans", false),
+        ("power", "Power", true),
+        ("disks", "Disks", false),
+        ("network", "Network", false),
+        ("processes", "Processes", false),
     ]
 
     static func defaultWidgets() -> [WidgetConfig] {
-        all.map { WidgetConfig(id: $0.id, title: $0.title, visible: true) }
+        all.map { WidgetConfig(id: $0.id, title: $0.title, visible: true, menuBar: $0.menuBarDefault) }
     }
 
     static func title(for id: String) -> String {
         all.first(where: { $0.id == id })?.title ?? id
+    }
+
+    static func defaultMenuBar(for id: String) -> Bool {
+        all.first(where: { $0.id == id })?.menuBarDefault ?? false
     }
 }
 
 // MARK: - Settings document
 
 struct MonitorSettings: Codable, Equatable {
-    var schemaVersion = 1
+    static let currentSchemaVersion = 2
+
+    var schemaVersion = MonitorSettings.currentSchemaVersion
     /// "system" | "dark" | "light"
     var appearance = "system"
     var refreshInterval: Double = 1.0
     var sensors = SensorConfig()
     var widgets = WidgetCatalog.defaultWidgets()
+    /// v0.3: main window content size, persisted across launches.
+    var windowWidth: Double = 460
+    var windowHeight: Double = 760
+
+    // Sanity bounds for the persisted window size (a 0×0 or 20000×20000
+    // window helps nobody).
+    static let minWindowWidth = 380.0
+    static let minWindowHeight = 480.0
+    static let maxWindowWidth = 10000.0
+    static let maxWindowHeight = 10000.0
 
     static let defaultSettings = MonitorSettings()
+
+    // Explicit no-arg init: the custom Codable init(from:) above suppresses
+    // the synthesized memberwise one.
+    init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion, appearance, refreshInterval, sensors, widgets
+        case windowWidth, windowHeight
+    }
+
+    // Tolerant decode so v0.2 files (no window size, no menuBar flags) load.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? MonitorSettings.currentSchemaVersion
+        appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? "system"
+        refreshInterval = try c.decodeIfPresent(Double.self, forKey: .refreshInterval) ?? 1.0
+        sensors = try c.decodeIfPresent(SensorConfig.self, forKey: .sensors) ?? SensorConfig()
+        widgets = try c.decodeIfPresent([WidgetConfig].self, forKey: .widgets) ?? WidgetCatalog.defaultWidgets()
+        windowWidth = try c.decodeIfPresent(Double.self, forKey: .windowWidth) ?? 460
+        windowHeight = try c.decodeIfPresent(Double.self, forKey: .windowHeight) ?? 760
+    }
 
     /// Drop unknown widget ids, append catalog widgets missing from the list.
     mutating func reconcileWidgets() {
@@ -89,7 +155,8 @@ struct MonitorSettings: Codable, Equatable {
         widgets = widgets.filter { known.contains($0.id) }
         known.subtract(widgets.map(\.id))
         for entry in WidgetCatalog.all where known.contains(entry.id) {
-            widgets.append(WidgetConfig(id: entry.id, title: entry.title, visible: true))
+            widgets.append(WidgetConfig(id: entry.id, title: entry.title, visible: true,
+                                        menuBar: entry.menuBarDefault))
         }
         // Preserve catalog order.
         let order = Dictionary(uniqueKeysWithValues: WidgetCatalog.all.enumerated().map { ($0.element.id, $0.offset) })
@@ -99,7 +166,12 @@ struct MonitorSettings: Codable, Equatable {
     mutating func sanitize() {
         if !["system", "dark", "light"].contains(appearance) { appearance = "system" }
         refreshInterval = min(max(refreshInterval, 0.2), 30.0)
+        windowWidth = min(max(windowWidth, MonitorSettings.minWindowWidth), MonitorSettings.maxWindowWidth)
+        windowHeight = min(max(windowHeight, MonitorSettings.minWindowHeight), MonitorSettings.maxWindowHeight)
         reconcileWidgets()
+        if schemaVersion < MonitorSettings.currentSchemaVersion {
+            schemaVersion = MonitorSettings.currentSchemaVersion
+        }
     }
 }
 
@@ -181,6 +253,17 @@ final class SettingsStore {
         _settings.sanitize()
         lock.unlock()
         save(postNotification: true, widgetsChanged: widgetsChanged, intervalChanged: intervalChanged)
+    }
+
+    /// Persist the main window's content size (v0.3). Called debounced from
+    /// the window's resize delegate; no notification is posted — the window
+    /// itself is the only reader.
+    func saveWindowSize(width: Double, height: Double) {
+        lock.lock()
+        _settings.windowWidth = min(max(width, MonitorSettings.minWindowWidth), MonitorSettings.maxWindowWidth)
+        _settings.windowHeight = min(max(height, MonitorSettings.minWindowHeight), MonitorSettings.maxWindowHeight)
+        lock.unlock()
+        save(postNotification: false)
     }
 
     // MARK: export / import

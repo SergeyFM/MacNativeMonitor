@@ -10,6 +10,8 @@ final class SettingsWindowController: NSWindowController {
     private var appearanceControl: NSSegmentedControl!
     private var intervalField: NSTextField!
     private var widgetChecks: [String: NSButton] = [:]
+    /// v0.3: per-widget "show in menu-bar status line" checkbox.
+    private var menuBarChecks: [String: NSButton] = [:]
     private var stringFields: [String: NSTextField] = [:]   // SensorConfig key path string → field
     private var listFields: [String: NSTextField] = [:]
     private var doubleFields: [String: NSTextField] = [:]
@@ -68,13 +70,30 @@ final class SettingsWindowController: NSWindowController {
         content.addArrangedSubview(intervalRow)
 
         // --- Widgets ---
-        content.addArrangedSubview(groupLabel("Widgets (shown in the main window)"))
+        // Each widget gets two checkboxes (v0.3): visible in the main window,
+        // and shown as a compact indicator in the menu-bar status line.
+        content.addArrangedSubview(groupLabel("Widgets"))
+        content.addArrangedSubview(hintLabel(
+            "\"Visible\" shows the card in the main window · \"Status bar\" adds a compact\n" +
+            "indicator for that metric to the menu-bar status line."))
         for entry in WidgetCatalog.all {
+            let row = NSStackView()
+            row.orientation = .horizontal
+            row.spacing = 8
             let check = NSButton(checkboxWithTitle: entry.title, target: nil, action: nil)
             check.tag = 0
             check.identifier = NSUserInterfaceItemIdentifier(entry.id)
             widgetChecks[entry.id] = check
-            content.addArrangedSubview(check)
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let mb = NSButton(checkboxWithTitle: "Status bar", target: nil, action: nil)
+            mb.identifier = NSUserInterfaceItemIdentifier("menubar-" + entry.id)
+            menuBarChecks[entry.id] = mb
+            row.addArrangedSubview(check)
+            row.addArrangedSubview(spacer)
+            row.addArrangedSubview(mb)
+            content.addArrangedSubview(row)
         }
 
         // --- Sensors ---
@@ -115,6 +134,8 @@ final class SettingsWindowController: NSWindowController {
         addStringRow(content, "GPU SRAM prefix:", \.powerGPUSRAMPrefix)
         addStringRow(content, "GPU mem alloc key:", \.gpuMemAllocKey)
         addStringRow(content, "GPU mem in-use key:", \.gpuMemInUseKey)
+        addOptionalStringRow(content, "GPU utilization key:", "gpuUtilKey",
+                             hint: "default \"Device Utilization %\"")
 
         // --- Buttons ---
         let buttons = NSStackView()
@@ -144,6 +165,9 @@ final class SettingsWindowController: NSWindowController {
         ])
         content.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
         window.contentView = scroll
+        // Stretch rows to full width so the "Status bar" column right-aligns
+        // (the spacer in each widget row absorbs the extra width).
+        WidgetUI.forceWidths(in: content)
     }
 
     private func groupLabel(_ text: String) -> NSTextField {
@@ -201,6 +225,24 @@ final class SettingsWindowController: NSWindowController {
         parent.addArrangedSubview(row)
     }
 
+    /// Row for an optional SensorConfig string (v0.3: gpuUtilKey). The field
+    /// is registered under a literal key instead of a key-path string.
+    private func addOptionalStringRow(_ parent: NSStackView, _ label: String, _ key: String,
+                                      hint: String? = nil) {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 8
+        let l = fieldLabel(label)
+        l.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        let f = NSTextField(string: "")
+        f.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        stringFields[key] = f
+        row.addArrangedSubview(l)
+        row.addArrangedSubview(f)
+        if let hint { row.addArrangedSubview(hintLabel(hint)) }
+        parent.addArrangedSubview(row)
+    }
+
     // MARK: load / collect
 
     private func loadValues() {
@@ -209,6 +251,9 @@ final class SettingsWindowController: NSWindowController {
         intervalField.stringValue = String(format: "%g", s.refreshInterval)
         for (id, check) in widgetChecks {
             check.state = s.widgets.first(where: { $0.id == id })?.visible ?? false ? .on : .off
+        }
+        for (id, check) in menuBarChecks {
+            check.state = s.widgets.first(where: { $0.id == id })?.menuBar ?? false ? .on : .off
         }
         for (k, f) in stringFields {
             f.stringValue = stringValue(for: k, in: s.sensors)
@@ -236,6 +281,7 @@ final class SettingsWindowController: NSWindowController {
         case String(describing: \SensorConfig.powerGPUSRAMPrefix): return c.powerGPUSRAMPrefix
         case String(describing: \SensorConfig.gpuMemAllocKey): return c.gpuMemAllocKey
         case String(describing: \SensorConfig.gpuMemInUseKey): return c.gpuMemInUseKey
+        case "gpuUtilKey": return c.gpuUtilKey ?? ""
         default: return ""
         }
     }
@@ -265,7 +311,8 @@ final class SettingsWindowController: NSWindowController {
         s.refreshInterval = interval
         s.widgets = WidgetCatalog.all.map { entry in
             WidgetConfig(id: entry.id, title: entry.title,
-                         visible: widgetChecks[entry.id]?.state == .on)
+                         visible: widgetChecks[entry.id]?.state == .on,
+                         menuBar: menuBarChecks[entry.id]?.state == .on)
         }
         for (k, f) in stringFields {
             switch k {
@@ -281,6 +328,9 @@ final class SettingsWindowController: NSWindowController {
             case String(describing: \SensorConfig.powerGPUSRAMPrefix): s.sensors.powerGPUSRAMPrefix = f.stringValue
             case String(describing: \SensorConfig.gpuMemAllocKey): s.sensors.gpuMemAllocKey = f.stringValue
             case String(describing: \SensorConfig.gpuMemInUseKey): s.sensors.gpuMemInUseKey = f.stringValue
+            case "gpuUtilKey":
+                let v = f.stringValue.trimmingCharacters(in: .whitespaces)
+                s.sensors.gpuUtilKey = v.isEmpty ? nil : v
             default: break
             }
         }

@@ -24,7 +24,7 @@ pitfalls hit along the way.
 | `Temperature.swift` | CPU/GPU °C sensors | SwiftTempBar `stb_TemperatureReader.swift` |
 | `Fans.swift` | fan RPM + limits | SwiftTempBar `stb_FanReader.swift` |
 | `Power.swift` | per-rail watts | macmon Energy Model bucketing: `"GPU Energy"`→gpu, `ends_with("CPU Energy")`→cpu, `starts_with("ANE"/"DRAM"/"DCS")`, `"GPU SRAM"`→gpu_ram; unit scaling mJ/µJ/nJ ÷ Δt |
-| `GPU.swift` | GPU system memory | macmon `gpu_memory()` |
+| `GPU.swift` | GPU system memory + utilization | macmon `gpu_memory()`; utilization from the same `PerformanceStatistics` dict — key `Device Utilization %` (found by probing the service on this machine; configurable via `gpuUtilKey`) |
 | `Network.swift` | rx/tx bytes | macmon `net_bytes()` (IFMIB_IFDATA 64-bit) |
 | `Disk.swift` | volume capacity + I/O rates | `statfs` + macmon `disk_bytes()` |
 | `Processes.swift` | process table | libproc (`proc_listpids`, `proc_pidinfo`, `proc_pid_rusage`) — htop/nvtop convention |
@@ -42,6 +42,25 @@ Probe runs + `macmon pipe` oracle, 2026-12-08:
   GPU mem 55.9 GB alloc / 45.0 GB in use.
 - Probe cross-check: idle per-core energy ≈ 0.05–0.8 W/core; `GPU Energy`
   unit=nJ ⇒ divide by Δt for watts (macmon `cfio_watts` rule).
+
+## v0.3 additions — GPU utilization & GPU temperature probes (2026-12-08)
+
+- **GPU utilization works**: `AGXAccelerator` `PerformanceStatistics` also
+  exposes `Device Utilization %` (plus `Renderer Utilization %`,
+  `Tiler Utilization %`, both 0 at idle). Selftest reads it live: 11 % at
+  near-idle, 85 % while rendering the app's own graphs. The key is stored in
+  settings (`sensors.gpuUtilKey`) so a rename by Apple is a settings edit, not
+  a code change. Empty/absent key ⇒ utilization reported as nil (widget
+  hides the graph row) rather than a fake 0.
+- **GPU temperature is NOT available via IOReport on M2 Ultra**: the
+  `GPU Stats/Temperature` group exposes 124 `Tg*` channels (Tg8a…Tg76a,
+  Latest/Sum/Min/Max) — all read **0** raw and delta across two samples 1 s
+  apart (probe2). IOHID temperature sensors likewise report `gpuCount: 0`
+  (only PMU tdev/tdie CPU sensors + 28 "other"). The temperature widget keeps
+  a CPU series here and draws a GPU series only on machines that report one.
+- **GPU frequency still not located** (roadmap): candidates are
+  `SoC Stats/Events/DIE_<d>_MGPU<k>_{ADCLK_TRG,DITHR_TRG,EXT_TRG0..2}`
+  `[24Mticks]` counters; conversion unvalidated.
 
 ## Pitfalls (learned the hard way)
 
@@ -62,3 +81,10 @@ Probe runs + `macmon pipe` oracle, 2026-12-08:
    never `subprocess.run(..., timeout=...)`.
 8. **IOReport sample lifecycle**: compute `IOReportCreateSamplesDelta(prev,
    new)` *before* releasing `prev` (release-after-use segfaults the delta).
+9. **Swift `Codable` ignores property default values when a key is missing**
+   (probed both ways): a missing *optional* key decodes to `nil` — the stored
+   default is NOT applied; a missing *non-optional* key throws even with a
+   default. Settings migration therefore relies on the tolerant
+   `init(from:)`/`init(for:)` fallbacks in `Settings.swift`, and consumers
+   carry their own fallbacks (e.g. `cfg.gpuUtilKey ?? "Device Utilization %"`).
+   Never trust `var x: T = default` to survive an old JSON file.

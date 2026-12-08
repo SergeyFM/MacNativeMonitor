@@ -82,9 +82,9 @@ enum WidgetUI {
         return l
     }
 
-    static func graph(_ parent: NSStackView, color: NSColor, height: CGFloat,
+    static func graph(_ parent: NSStackView, height: CGFloat,
                       capacity: Int = 120, fixedMax: Double? = nil) -> GraphView {
-        let g = GraphView(color: color, capacity: capacity, fixedMax: fixedMax)
+        let g = GraphView(capacity: capacity, fixedMax: fixedMax)
         g.translatesAutoresizingMaskIntoConstraints = false
         g.heightAnchor.constraint(equalToConstant: height).isActive = true
         parent.addArrangedSubview(g)
@@ -114,6 +114,14 @@ enum WidgetUI {
         }
         for sub in view.subviews { forceWidths(in: sub) }
     }
+}
+
+// Fan colors for the overlay graph (v0.3): one distinct color per fan index,
+// so every fan stays visible when several are plotted on one chart.
+enum FanPalette {
+    static let colors: [NSColor] = [.systemBlue, .systemOrange, .systemPurple, .systemTeal,
+                                    .systemPink, .systemYellow, .systemGreen, .systemRed]
+    static func color(_ index: Int) -> NSColor { colors[index % colors.count] }
 }
 
 // MARK: - Widgets
@@ -147,7 +155,7 @@ final class CPUWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
-        graph = WidgetUI.graph(box, color: .systemGreen, height: 56)
+        graph = WidgetUI.graph(box, height: 56, fixedMax: 100)
         value = WidgetUI.valueRow(box)
         perCore = PerCoreView()
         perCore.translatesAutoresizingMaskIntoConstraints = false
@@ -161,7 +169,11 @@ final class CPUWidget: MonitorWidget {
             value.stringValue = String(format: "Total %.1f%%  (%d cores)", c.totalPct, c.coreCount)
             perCore.setLevels(c.corePct)
         }
-        graph.setData(history?.cpuPct ?? [])
+        graph.setSeries([
+            .init(name: "CPU", color: .systemGreen, values: history?.cpuPct ?? [],
+                  format: { String(format: "%.0f%%", $0) },
+                  axisFormat: { String(format: "%.0f", $0) }),
+        ])
     }
 }
 
@@ -175,7 +187,7 @@ final class MemoryWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
-        graph = WidgetUI.graph(box, color: .systemBlue, height: 40)
+        graph = WidgetUI.graph(box, height: 56, fixedMax: 100)
         value = WidgetUI.valueRow(box)
         detail = WidgetUI.smallRow(box)
         return card
@@ -196,7 +208,11 @@ final class MemoryWidget: MonitorWidget {
             }
             detail.stringValue = txt
         }
-        graph.setData(history?.memPct ?? [])
+        graph.setSeries([
+            .init(name: "RAM", color: .systemBlue, values: history?.memPct ?? [],
+                  format: { String(format: "%.0f%%", $0) },
+                  axisFormat: { String(format: "%.0f", $0) }),
+        ])
     }
 }
 
@@ -204,19 +220,36 @@ final class GPUWidget: MonitorWidget {
     let id = "gpu"
     let title = "GPU"
     var history: History?
+    private var utilGraph: GraphView!
+    private var memGraph: GraphView!
     private var value: NSTextField!
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
+        // v0.3: GPU utilization graph (like the CPU one) + memory graph,
+        // each on its own row.
+        utilGraph = WidgetUI.graph(box, height: 56, fixedMax: 100)
+        memGraph = WidgetUI.graph(box, height: 56, fixedMax: 100)
         value = WidgetUI.valueRow(box)
         return card
     }
 
     func apply(_ s: Sample) {
         if let g = s.gpu {
-            value.stringValue = String(format: "Memory: %.1f GB in use / %.1f GB allocated",
-                                          Double(g.inUseBytes) / 1e9, Double(g.allocBytes) / 1e9)
+            let util = g.utilPct.map { String(format: "%.0f%%", $0) } ?? "—"
+            value.stringValue = String(format: "GPU %@ · Memory: %.1f GB in use / %.1f GB allocated",
+                                        util, Double(g.inUseBytes) / 1e9, Double(g.allocBytes) / 1e9)
         }
+        let pctFormat = { String(format: "%.0f%%", $0) }
+        let intFormat = { String(format: "%.0f", $0) }
+        utilGraph.setSeries([
+            .init(name: "GPU", color: .systemPurple, values: history?.gpuUtilPct ?? [],
+                  format: pctFormat, axisFormat: intFormat),
+        ])
+        memGraph.setSeries([
+            .init(name: "MEM", color: .systemPink, values: history?.gpuMemPct ?? [],
+                  format: pctFormat, axisFormat: intFormat),
+        ])
     }
 }
 
@@ -224,10 +257,12 @@ final class TempWidget: MonitorWidget {
     let id = "temps"
     let title = "Temperatures"
     var history: History?
+    private var graph: GraphView!
     private var value: NSTextField!
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
+        graph = WidgetUI.graph(box, height: 56)
         value = WidgetUI.valueRow(box)
         return card
     }
@@ -240,6 +275,23 @@ final class TempWidget: MonitorWidget {
             if let v = t.gpuAvg { parts.append(String(format: "· GPU %.1f°C", v)) }
             value.stringValue = parts.isEmpty ? "no sensors found" : parts.joined(separator: " ")
         }
+        // CPU + GPU series overlaid (v0.3). A series is only drawn once the
+        // sampler has produced readings for it, so an empty GPU channel does
+        // not invent a flat line.
+        let degFormat = { String(format: "%.0f°", $0) }
+        let intFormat = { String(format: "%.0f", $0) }
+        var series: [GraphView.Series] = []
+        let cpu = history?.tempCPU ?? []
+        let gpu = history?.tempGPU ?? []
+        if cpu.contains(where: { $0 > 0 }) {
+            series.append(.init(name: "CPU", color: .systemOrange, values: cpu,
+                                format: degFormat, axisFormat: intFormat))
+        }
+        if gpu.contains(where: { $0 > 0 }) {
+            series.append(.init(name: "GPU", color: .systemPink, values: gpu,
+                                format: degFormat, axisFormat: intFormat))
+        }
+        graph.setSeries(series)
     }
 }
 
@@ -247,10 +299,14 @@ final class FanWidget: MonitorWidget {
     let id = "fans"
     let title = "Fans"
     var history: History?
+    private var graph: GraphView!
     private var value: NSTextField!
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
+        // v0.3: all fans on ONE graph, each in its own color (FanPalette),
+        // independently scaled so slow and fast fans both stay visible.
+        graph = WidgetUI.graph(box, height: 56)
         value = WidgetUI.valueRow(box)
         return card
     }
@@ -262,6 +318,13 @@ final class FanWidget: MonitorWidget {
         } else {
             value.stringValue = "no fan sensors"
         }
+        let series: [GraphView.Series] = (history?.fanRPM ?? []).enumerated().map { (i, values) in
+            .init(name: "Fan\(i)", color: FanPalette.color(i), values: values,
+                  format: { String(format: "%.0f", $0) },
+                  axisFormat: { v in v >= 10000 ? String(format: "%.0fK", v / 1000)
+                                                 : String(format: "%.0f", v) })
+        }
+        graph.setSeries(series)
     }
 }
 
@@ -274,7 +337,8 @@ final class PowerWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
-        graph = WidgetUI.graph(box, color: .systemOrange, height: 48)
+        // v0.3: chip/CPU/GPU rails overlaid on one graph, one color each.
+        graph = WidgetUI.graph(box, height: 56)
         value = WidgetUI.valueRow(box)
         WidgetUI.smallRow(box, text: "Energy Model rails (IOReport, sudoless)")
         return card
@@ -296,7 +360,20 @@ final class PowerWidget: MonitorWidget {
             if !rails.isEmpty { value.stringValue += " · " + rails.joined(separator: " · ") }
             value.stringValue += String(format: "  [%d ch]", p.channelCount)
         }
-        graph.setData(history?.chipWatts ?? [])
+        // Only plot rails that have produced readings (a dead channel does
+        // not invent a flat zero line).
+        let wattFormat = { String(format: "%.1f", $0) }
+        let intFormat = { String(format: "%.0f", $0) }
+        func live(_ name: String, _ color: NSColor, _ values: [Double]) -> GraphView.Series? {
+            values.contains(where: { $0 > 0.01 })
+                ? .init(name: name, color: color, values: values, format: wattFormat, axisFormat: intFormat)
+                : nil
+        }
+        var series: [GraphView.Series] = []
+        if let x = live("Chip", .systemYellow, history?.chipWatts ?? []) { series.append(x) }
+        if let x = live("CPU", .systemGreen, history?.cpuWatts ?? []) { series.append(x) }
+        if let x = live("GPU", .systemPurple, history?.gpuWatts ?? []) { series.append(x) }
+        graph.setSeries(series)
     }
 }
 
@@ -311,7 +388,8 @@ final class DiskWidget: MonitorWidget {
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
         value = WidgetUI.valueRow(box)
-        graph = WidgetUI.graph(box, color: .systemTeal, height: 30)
+        // v0.3: read + write overlaid on one graph (green/orange).
+        graph = WidgetUI.graph(box, height: 48)
         io = WidgetUI.smallRow(box)
         return card
     }
@@ -327,9 +405,13 @@ final class DiskWidget: MonitorWidget {
             if let r = d.readRate, let w = d.writeRate {
                 io.stringValue = String(format: "I/O  ↓ read %@ · ↑ write %@", Fmt.rate(r), Fmt.rate(w))
             }
-            graph.setData(history?.diskRead ?? [])
         }
-        // Two-series overlay would need a multi-graph view; v0.1 shows read only.
+        graph.setSeries([
+            .init(name: "Read", color: .systemGreen, values: history?.diskRead ?? [],
+                  format: Fmt.rate, axisFormat: Fmt.compact),
+            .init(name: "Write", color: .systemOrange, values: history?.diskWrite ?? [],
+                  format: Fmt.rate, axisFormat: Fmt.compact),
+        ])
     }
 }
 
@@ -337,19 +419,14 @@ final class NetworkWidget: MonitorWidget {
     let id = "network"
     let title = "Network"
     var history: History?
-    private var rxGraph: GraphView!
-    private var txGraph: GraphView!
+    private var graph: GraphView!
     private var value: NSTextField!
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
-        let pair = NSStackView()
-        pair.orientation = .horizontal
-        pair.distribution = .fillEqually
-        pair.spacing = 6
-        rxGraph = WidgetUI.graph(pair, color: .systemGreen, height: 40)
-        txGraph = WidgetUI.graph(pair, color: .systemOrange, height: 40)
-        box.addArrangedSubview(pair)
+        // v0.3: rx + tx on ONE graph (blue/orange), one graph per row so
+        // bursts line up in time with the other widgets' charts.
+        graph = WidgetUI.graph(box, height: 56)
         value = WidgetUI.valueRow(box)
         WidgetUI.smallRow(box, text: "↓ receive · ↑ transmit (physical interfaces)")
         return card
@@ -361,8 +438,12 @@ final class NetworkWidget: MonitorWidget {
                                           Fmt.rate(n.rxBytesPerSec), Fmt.rate(n.txBytesPerSec),
                                           Fmt.bytes(Double(n.totalRx)), Fmt.bytes(Double(n.totalTx)))
         }
-        rxGraph.setData(history?.netRx ?? [])
-        txGraph.setData(history?.netTx ?? [])
+        graph.setSeries([
+            .init(name: "↓ RX", color: .systemBlue, values: history?.netRx ?? [],
+                  format: Fmt.rate, axisFormat: Fmt.compact),
+            .init(name: "↑ TX", color: .systemOrange, values: history?.netTx ?? [],
+                  format: Fmt.rate, axisFormat: Fmt.compact),
+        ])
     }
 }
 
@@ -436,6 +517,15 @@ enum Fmt {
 
     static func rate(_ bps: Double) -> String {
         bytes(bps) + "/s"
+    }
+
+    /// Compact form for graph axis ticks (v0.3): no unit suffixes, short
+    /// enough to fit the y-axis margin (e.g. "1.2M", "850K", "42").
+    static func compact(_ b: Double) -> String {
+        if b >= 1e9 { return String(format: "%.1fG", b / 1e9) }
+        if b >= 1e6 { return String(format: "%.1fM", b / 1e6) }
+        if b >= 1e3 { return String(format: "%.0fK", b / 1e3) }
+        return String(format: "%.0f", b)
     }
 
     static func gb(_ b: Double) -> String {

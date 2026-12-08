@@ -1,0 +1,394 @@
+import AppKit
+import UniformTypeIdentifiers
+
+// Settings window: appearance, refresh interval, widget visibility, and the
+// full sensor model (SMC keys, IOHID temp patterns, IOReport rail names,
+// AGX memory keys) — everything needed to point the app at another Mac.
+// Export/import moves the whole configuration as one JSON file.
+final class SettingsWindowController: NSWindowController {
+    private let store: SettingsStore
+    private var appearanceControl: NSSegmentedControl!
+    private var intervalField: NSTextField!
+    private var widgetChecks: [String: NSButton] = [:]
+    private var stringFields: [String: NSTextField] = [:]   // SensorConfig key path string → field
+    private var listFields: [String: NSTextField] = [:]
+    private var doubleFields: [String: NSTextField] = [:]
+    private var settingsWindowObserver: Any?
+
+    init(store: SettingsStore = .shared) {
+        self.store = store
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered, defer: false)
+        window.title = "Mac Native Monitor — Settings"
+        super.init(window: window)
+        buildForm()
+        loadValues()
+        window.center()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // MARK: form construction
+
+    private func buildForm() {
+        guard let window else { return }
+        let content = NSStackView()
+        content.orientation = .vertical
+        content.alignment = .width
+        content.spacing = 10
+        content.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
+        content.translatesAutoresizingMaskIntoConstraints = false
+
+        // --- General ---
+        content.addArrangedSubview(groupLabel("General"))
+        let appearanceRow = NSStackView()
+        appearanceRow.orientation = .horizontal
+        appearanceRow.spacing = 8
+        let appLabel = fieldLabel("Appearance:")
+        appLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        appearanceControl = NSSegmentedControl(
+            labels: ["System", "Dark", "Light"],
+            trackingMode: .selectOne, target: self, action: #selector(appearanceChanged(_:)))
+        appearanceRow.addArrangedSubview(appLabel)
+        appearanceRow.addArrangedSubview(appearanceControl)
+        content.addArrangedSubview(appearanceRow)
+
+        let intervalRow = NSStackView()
+        intervalRow.orientation = .horizontal
+        intervalRow.spacing = 8
+        let intLabel = fieldLabel("Refresh interval (s):")
+        intLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        intervalField = NSTextField(string: "1.0")
+        intervalField.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        intervalRow.addArrangedSubview(intLabel)
+        intervalRow.addArrangedSubview(intervalField)
+        intervalRow.addArrangedSubview(hintLabel("0.2 – 30"))
+        content.addArrangedSubview(intervalRow)
+
+        // --- Widgets ---
+        content.addArrangedSubview(groupLabel("Widgets (shown in the main window)"))
+        for entry in WidgetCatalog.all {
+            let check = NSButton(checkboxWithTitle: entry.title, target: nil, action: nil)
+            check.tag = 0
+            check.identifier = NSUserInterfaceItemIdentifier(entry.id)
+            widgetChecks[entry.id] = check
+            content.addArrangedSubview(check)
+        }
+
+        // --- Sensors ---
+        content.addArrangedSubview(groupLabel("Sensor model (per Mac)"))
+        content.addArrangedSubview(hintLabel(
+            "SMC fan keys, IOHID temperature name patterns and IOReport rail names.\n" +
+            "Adjust these to run the app on a different Mac model."))
+        addStringRow(content, "Fan count key:", \.fanCountKey)
+        addStringRow(content, "Fan speed key:", \.fanSpeedKeyFormat, hint: "F%dAc")
+        addStringRow(content, "Fan min key:", \.fanMinKeyFormat, hint: "F%dMn")
+        addStringRow(content, "Fan max key:", \.fanMaxKeyFormat, hint: "F%dMx")
+        addListRow(content, "Fan value types:", \.fanValueTypes, hint: "flt,fpe2")
+        addListRow(content, "CPU temp patterns:", \.cpuTempNamePatterns, hint: "* = substring")
+        addListRow(content, "GPU temp patterns:", \.gpuTempNamePatterns)
+        addListRow(content, "Temp exclude:", \.tempExcludeNamePatterns)
+        let rangeRow = NSStackView()
+        rangeRow.orientation = .horizontal
+        rangeRow.spacing = 8
+        let rangeLabel = fieldLabel("Temp range °C:")
+        rangeLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        let minF = NSTextField(string: "0")
+        minF.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        doubleFields[String(describing: \SensorConfig.tempMinCelsius)] = minF
+        let maxF = NSTextField(string: "110")
+        maxF.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        doubleFields[String(describing: \SensorConfig.tempMaxCelsius)] = maxF
+        rangeRow.addArrangedSubview(rangeLabel)
+        rangeRow.addArrangedSubview(minF)
+        rangeRow.addArrangedSubview(hintLabel("to"))
+        rangeRow.addArrangedSubview(maxF)
+        content.addArrangedSubview(rangeRow)
+        addStringRow(content, "Power GPU channel:", \.powerGPUChannelName)
+        addStringRow(content, "Power CPU suffix:", \.powerCPUSuffix)
+        addListRow(content, "CPU cluster prefixes:", \.powerCPUClusterPrefixes)
+        addStringRow(content, "ANE prefix:", \.powerANEPrefix)
+        addStringRow(content, "DRAM prefix:", \.powerRAMPrefix)
+        addStringRow(content, "DCS prefix:", \.powerDCSPrefix)
+        addStringRow(content, "GPU SRAM prefix:", \.powerGPUSRAMPrefix)
+        addStringRow(content, "GPU mem alloc key:", \.gpuMemAllocKey)
+        addStringRow(content, "GPU mem in-use key:", \.gpuMemInUseKey)
+
+        // --- Buttons ---
+        let buttons = NSStackView()
+        buttons.orientation = .horizontal
+        buttons.spacing = 8
+        let exportBtn = NSButton(title: "Export…", target: self, action: #selector(exportSettings))
+        let importBtn = NSButton(title: "Import…", target: self, action: #selector(importSettings))
+        let resetBtn = NSButton(title: "Reset to defaults", target: self, action: #selector(resetSettings))
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let saveBtn = NSButton(title: "Save & Apply", target: self, action: #selector(saveAndApply))
+        saveBtn.keyEquivalent = "\r"
+        saveBtn.bezelStyle = .rounded
+        saveBtn.controlSize = .large
+        for b in [exportBtn, importBtn, resetBtn, spacer, saveBtn] { buttons.addArrangedSubview(b) }
+        content.addArrangedSubview(buttons)
+
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = content
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            content.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+        ])
+        content.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
+        window.contentView = scroll
+    }
+
+    private func groupLabel(_ text: String) -> NSTextField {
+        let l = NSTextField(labelWithString: text)
+        l.font = .systemFont(ofSize: 12, weight: .semibold)
+        l.textColor = .secondaryLabelColor
+        return l
+    }
+
+    private func fieldLabel(_ text: String) -> NSTextField {
+        let l = NSTextField(labelWithString: text)
+        l.alignment = .right
+        return l
+    }
+
+    private func hintLabel(_ text: String) -> NSTextField {
+        let l = NSTextField(labelWithString: text)
+        l.font = .systemFont(ofSize: 10)
+        l.textColor = .tertiaryLabelColor
+        l.maximumNumberOfLines = 2
+        l.usesSingleLineMode = false
+        l.lineBreakMode = .byWordWrapping
+        return l
+    }
+
+    private func addStringRow(_ parent: NSStackView, _ label: String,
+                              _ kp: WritableKeyPath<SensorConfig, String>, hint: String? = nil) {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 8
+        let l = fieldLabel(label)
+        l.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        let f = NSTextField(string: "")
+        f.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        stringFields[String(describing: kp)] = f
+        row.addArrangedSubview(l)
+        row.addArrangedSubview(f)
+        if let hint { row.addArrangedSubview(hintLabel(hint)) }
+        parent.addArrangedSubview(row)
+    }
+
+    private func addListRow(_ parent: NSStackView, _ label: String,
+                            _ kp: WritableKeyPath<SensorConfig, [String]>, hint: String? = nil) {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 8
+        let l = fieldLabel(label)
+        l.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        let f = NSTextField(string: "")
+        f.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        listFields[String(describing: kp)] = f
+        row.addArrangedSubview(l)
+        row.addArrangedSubview(f)
+        if let hint { row.addArrangedSubview(hintLabel(hint)) }
+        parent.addArrangedSubview(row)
+    }
+
+    // MARK: load / collect
+
+    private func loadValues() {
+        let s = store.settings
+        appearanceControl.selectedSegment = ["system", "dark", "light"].firstIndex(of: s.appearance) ?? 0
+        intervalField.stringValue = String(format: "%g", s.refreshInterval)
+        for (id, check) in widgetChecks {
+            check.state = s.widgets.first(where: { $0.id == id })?.visible ?? false ? .on : .off
+        }
+        for (k, f) in stringFields {
+            f.stringValue = stringValue(for: k, in: s.sensors)
+        }
+        for (k, f) in listFields {
+            f.stringValue = (listValue(for: k, in: s.sensors) ?? []).joined(separator: ",")
+        }
+        for (k, f) in doubleFields {
+            f.stringValue = String(format: "%g", doubleValue(for: k, in: s.sensors) ?? 0)
+        }
+    }
+
+    // Key-path string → value bridges (keeps the form generic).
+    private func stringValue(for key: String, in c: SensorConfig) -> String {
+        switch key {
+        case String(describing: \SensorConfig.fanCountKey): return c.fanCountKey
+        case String(describing: \SensorConfig.fanSpeedKeyFormat): return c.fanSpeedKeyFormat
+        case String(describing: \SensorConfig.fanMinKeyFormat): return c.fanMinKeyFormat
+        case String(describing: \SensorConfig.fanMaxKeyFormat): return c.fanMaxKeyFormat
+        case String(describing: \SensorConfig.powerGPUChannelName): return c.powerGPUChannelName
+        case String(describing: \SensorConfig.powerCPUSuffix): return c.powerCPUSuffix
+        case String(describing: \SensorConfig.powerANEPrefix): return c.powerANEPrefix
+        case String(describing: \SensorConfig.powerRAMPrefix): return c.powerRAMPrefix
+        case String(describing: \SensorConfig.powerDCSPrefix): return c.powerDCSPrefix
+        case String(describing: \SensorConfig.powerGPUSRAMPrefix): return c.powerGPUSRAMPrefix
+        case String(describing: \SensorConfig.gpuMemAllocKey): return c.gpuMemAllocKey
+        case String(describing: \SensorConfig.gpuMemInUseKey): return c.gpuMemInUseKey
+        default: return ""
+        }
+    }
+
+    private func listValue(for key: String, in c: SensorConfig) -> [String]? {
+        switch key {
+        case String(describing: \SensorConfig.fanValueTypes): return c.fanValueTypes
+        case String(describing: \SensorConfig.cpuTempNamePatterns): return c.cpuTempNamePatterns
+        case String(describing: \SensorConfig.gpuTempNamePatterns): return c.gpuTempNamePatterns
+        case String(describing: \SensorConfig.tempExcludeNamePatterns): return c.tempExcludeNamePatterns
+        case String(describing: \SensorConfig.powerCPUClusterPrefixes): return c.powerCPUClusterPrefixes
+        default: return nil
+        }
+    }
+
+    private func doubleValue(for key: String, in c: SensorConfig) -> Double? {
+        switch key {
+        case String(describing: \SensorConfig.tempMinCelsius): return c.tempMinCelsius
+        case String(describing: \SensorConfig.tempMaxCelsius): return c.tempMaxCelsius
+        default: return nil
+        }
+    }
+
+    private func collect(into s: inout MonitorSettings) -> Bool {
+        guard let interval = Double(intervalField.stringValue.replacingOccurrences(of: ",", with: ".")),
+              interval > 0 else { return false }
+        s.refreshInterval = interval
+        s.widgets = WidgetCatalog.all.map { entry in
+            WidgetConfig(id: entry.id, title: entry.title,
+                         visible: widgetChecks[entry.id]?.state == .on)
+        }
+        for (k, f) in stringFields {
+            switch k {
+            case String(describing: \SensorConfig.fanCountKey): s.sensors.fanCountKey = f.stringValue
+            case String(describing: \SensorConfig.fanSpeedKeyFormat): s.sensors.fanSpeedKeyFormat = f.stringValue
+            case String(describing: \SensorConfig.fanMinKeyFormat): s.sensors.fanMinKeyFormat = f.stringValue
+            case String(describing: \SensorConfig.fanMaxKeyFormat): s.sensors.fanMaxKeyFormat = f.stringValue
+            case String(describing: \SensorConfig.powerGPUChannelName): s.sensors.powerGPUChannelName = f.stringValue
+            case String(describing: \SensorConfig.powerCPUSuffix): s.sensors.powerCPUSuffix = f.stringValue
+            case String(describing: \SensorConfig.powerANEPrefix): s.sensors.powerANEPrefix = f.stringValue
+            case String(describing: \SensorConfig.powerRAMPrefix): s.sensors.powerRAMPrefix = f.stringValue
+            case String(describing: \SensorConfig.powerDCSPrefix): s.sensors.powerDCSPrefix = f.stringValue
+            case String(describing: \SensorConfig.powerGPUSRAMPrefix): s.sensors.powerGPUSRAMPrefix = f.stringValue
+            case String(describing: \SensorConfig.gpuMemAllocKey): s.sensors.gpuMemAllocKey = f.stringValue
+            case String(describing: \SensorConfig.gpuMemInUseKey): s.sensors.gpuMemInUseKey = f.stringValue
+            default: break
+            }
+        }
+        for (k, f) in listFields {
+            let items = f.stringValue.split(separator: ",").map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }.filter { !$0.isEmpty }
+            switch k {
+            case String(describing: \SensorConfig.fanValueTypes): s.sensors.fanValueTypes = items
+            case String(describing: \SensorConfig.cpuTempNamePatterns): s.sensors.cpuTempNamePatterns = items
+            case String(describing: \SensorConfig.gpuTempNamePatterns): s.sensors.gpuTempNamePatterns = items
+            case String(describing: \SensorConfig.tempExcludeNamePatterns): s.sensors.tempExcludeNamePatterns = items
+            case String(describing: \SensorConfig.powerCPUClusterPrefixes): s.sensors.powerCPUClusterPrefixes = items
+            default: break
+            }
+        }
+        for (k, f) in doubleFields {
+            guard let v = Double(f.stringValue) else { return false }
+            switch k {
+            case String(describing: \SensorConfig.tempMinCelsius): s.sensors.tempMinCelsius = v
+            case String(describing: \SensorConfig.tempMaxCelsius): s.sensors.tempMaxCelsius = v
+            default: break
+            }
+        }
+        return true
+    }
+
+    // MARK: actions
+
+    @objc private func appearanceChanged(_ sender: NSSegmentedControl) {
+        let mode = ["system", "dark", "light"][sender.selectedSegment]
+        AppearanceMode(rawValue: mode).apply()
+        store.update({ $0.appearance = mode })  // saved immediately, per spec
+    }
+
+    @objc private func saveAndApply() {
+        let old = store.settings
+        var s = old
+        guard collect(into: &s) else {
+            let a = NSAlert(error: NSError(domain: "Settings", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid refresh interval or temperature range."]))
+            a.beginSheetModal(for: window!)
+            return
+        }
+        s.sanitize()
+        let widgetsChanged = s.widgets != old.widgets
+        let intervalChanged = s.refreshInterval != old.refreshInterval
+        store.update({ $0 = s }, widgetsChanged: widgetsChanged, intervalChanged: intervalChanged)
+        close()
+    }
+
+    @objc private func exportSettings() {
+        let panel = NSSavePanel()
+        if #available(macOS 11.0, *) {
+            panel.allowedContentTypes = [.json]
+        }
+        panel.nameFieldStringValue = "MacNativeMonitor-settings.json"
+        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        panel.beginSheetModal(for: window!) { [weak self] resp in
+            guard resp == .OK, let url = panel.url, let self else { return }
+            do {
+                let data = try SettingsStore.exportJSON(self.store.settings)
+                try data.write(to: url, options: .atomic)
+                self.flash(status: "Exported to \(url.lastPathComponent)")
+            } catch {
+                let a = NSAlert(error: error)
+                a.beginSheetModal(for: self.window!)
+            }
+        }
+    }
+
+    @objc private func importSettings() {
+        let panel = NSOpenPanel()
+        if #available(macOS 11.0, *) {
+            panel.allowedContentTypes = [.json]
+        }
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window!) { [weak self] resp in
+            guard resp == .OK, let url = panel.url, let self else { return }
+            do {
+                let data = try Data(contentsOf: url)
+                let imported = try SettingsStore.importJSON(data)
+                self.store.update({ $0 = imported }, widgetsChanged: true, intervalChanged: true)
+                AppearanceMode(rawValue: imported.appearance).apply()
+                self.loadValues()
+                self.flash(status: "Imported \(url.lastPathComponent)")
+            } catch {
+                let a = NSAlert(error: error)
+                a.messageText = "Import failed"
+                a.informativeText = "The file is not a valid Mac Native Monitor settings JSON."
+                a.beginSheetModal(for: self.window!)
+            }
+        }
+    }
+
+    @objc private func resetSettings() {
+        store.update({ $0 = MonitorSettings.defaultSettings }, widgetsChanged: true, intervalChanged: true)
+        AppearanceMode(rawValue: "system").apply()
+        loadValues()
+        flash(status: "Restored defaults")
+    }
+
+    /// Brief status hint in the window title (no modal interruption).
+    private func flash(status: String) {
+        window?.title = "Settings — \(status)"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            self?.window?.title = "Mac Native Monitor — Settings"
+        }
+    }
+}

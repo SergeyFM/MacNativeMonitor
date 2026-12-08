@@ -1,0 +1,7 @@
+module Shim {
+    header "shim.h"
+    export *
+    link "IOReport"
+    link framework "IOKit"
+    link framework "CoreFoundation"
+}

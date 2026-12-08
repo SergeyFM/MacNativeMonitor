@@ -1,0 +1,198 @@
+import Foundation
+
+// One polling result: every module's reading at one point in time.
+struct Sample {
+    var wall: TimeInterval = Date().timeIntervalSince1970
+    var cpu: CPUTimeSample?
+    var mem: MemorySample?
+    var temp: TempSample?
+    var fans: [FanSample]?
+    var power: PowerSample?
+    var gpu: GpuSample?
+    var net: NetSample?
+    var disk: DiskSample?
+    var procs: ProcSample?
+}
+
+// Rolling history for the graphs (~2 minutes at 1 Hz).
+final class History {
+    static let capacity = 120
+    var cpuPct: [Double] = []
+    var memPct: [Double] = []
+    var chipWatts: [Double] = []
+    var cpuWatts: [Double] = []
+    var gpuWatts: [Double] = []
+    var netRx: [Double] = []
+    var netTx: [Double] = []
+    var diskRead: [Double] = []
+    var diskWrite: [Double] = []
+    var temps: [Double] = []
+
+    func append(_ s: Sample) {
+        func push(_ arr: inout [Double], _ v: Double?) {
+            if let v { arr.append(v) }
+            if arr.count > Self.capacity { arr.removeFirst(arr.count - Self.capacity) }
+        }
+        push(&cpuPct, s.cpu?.totalPct)
+        push(&memPct, s.mem?.usedPct)
+        push(&chipWatts, s.power?.chipWatts)
+        push(&cpuWatts, s.power?.cpuWatts)
+        push(&gpuWatts, s.power?.gpuWatts)
+        push(&netRx, s.net?.rxBytesPerSec)
+        push(&netTx, s.net?.txBytesPerSec)
+        push(&diskRead, s.disk?.readRate)
+        push(&diskWrite, s.disk?.writeRate)
+        push(&temps, s.temp?.cpuMax ?? s.temp?.gpuMax)
+    }
+}
+
+// Orchestrates all module samplers. Ticks run on a background queue (the
+// IOHID temperature scan costs ~1 ms per sensor); results are delivered on
+// the main thread. Overlapping ticks are skipped, never queued.
+final class Sampler {
+    private let store: SettingsStore
+    private let cpu = CPUTimeSampler()
+    private let mem = MemorySampler()
+    private let temp: TemperatureSampler
+    private let fans: FanSampler
+    private let power: PowerSampler
+    private let gpu: GpuSampler
+    private let net = NetworkSampler()
+    private let disk = DiskSampler()
+    private let procs = ProcessSampler()
+    let history = History()
+    private var ticking = false
+    private var timer: Timer?
+    private var onSample: ((Sample) -> Void)?
+
+    init(store: SettingsStore = .shared) {
+        self.store = store
+        self.temp = TemperatureSampler(store: store)
+        self.fans = FanSampler(store: store)
+        self.power = PowerSampler(store: store)
+        self.gpu = GpuSampler(store: store)
+    }
+
+    func tickSync() -> Sample {
+        var s = Sample()
+        s.cpu = cpu.sample()
+        s.mem = mem.sample()
+        s.temp = temp.sample()
+        s.fans = fans.sample()
+        s.power = power.sample()
+        s.gpu = gpu.sample()
+        s.net = net.sample()
+        s.disk = disk.sample()
+        s.procs = procs.sample()
+        history.append(s)
+        return s
+    }
+
+    /// Start polling. `interval` defaults to the configured refresh interval.
+    func start(interval: TimeInterval? = nil, onSample: @escaping (Sample) -> Void) {
+        self.onSample = onSample
+        timer?.invalidate()
+        let iv = interval ?? store.settings.refreshInterval
+        timer = Timer.scheduledTimer(withTimeInterval: iv, repeats: true) { [weak self] _ in
+            guard let self, !self.ticking else { return }
+            self.ticking = true
+            DispatchQueue.global(qos: .userInitiated).async {
+                let s = self.tickSync()
+                DispatchQueue.main.async {
+                    self.ticking = false
+                    self.onSample?(s)
+                }
+            }
+        }
+        if let timer { RunLoop.main.add(timer, forMode: .common) }
+    }
+
+    /// Re-arm after the refresh-interval setting changed (no-op if not started).
+    func reschedule(interval: TimeInterval) {
+        guard timer != nil, let onSample else { return }
+        start(interval: interval, onSample: onSample)
+    }
+}
+
+// MARK: - Headless verification (./MacNativeMonitor --selftest)
+
+enum SelfTest {
+    static func run() -> Int32 {
+        let sampler = Sampler()
+        _ = sampler.tickSync() // baseline tick (power/rates need two samples)
+        Thread.sleep(forTimeInterval: 2.0)
+        let s = sampler.tickSync()
+
+        var out: [String: Any] = [:]
+        out["system"] = [
+            "chip": SystemInfo.chipName,
+            "model": SystemInfo.model,
+            "physicalCores": SystemInfo.physicalCores,
+            "memGB": Double(SystemInfo.totalMemory) / 1e9,
+            "os": SystemInfo.osVersion,
+            "bootEpoch": SystemInfo.bootSeconds,
+        ]
+        if let c = s.cpu {
+            out["cpu"] = ["totalPct": c.totalPct, "coreCount": c.coreCount, "corePct": c.corePct]
+        }
+        if let m = s.mem {
+            out["mem"] = [
+                "usedGB": Double(m.usedBytes) / 1e9, "totalGB": Double(m.totalBytes) / 1e9,
+                "wiredGB": Double(m.wiredBytes) / 1e9, "compressedGB": Double(m.compressedBytes) / 1e9,
+                "swapUsedGB": Double(m.swapUsedBytes) / 1e9, "swapTotalGB": Double(m.swapTotalBytes) / 1e9,
+                "statusLevel": m.statusLevel.map { Int($0) as Any } ?? NSNull(),
+            ]
+        }
+        if let t = s.temp {
+            let all = t.cpuSensors + t.gpuSensors + t.otherSensors
+            out["temp"] = [
+                "cpuAvg": t.cpuAvg.map({ $0 as Any }) ?? NSNull(), "cpuMax": t.cpuMax.map({ $0 as Any }) ?? NSNull(), "cpuCount": t.cpuSensors.count,
+                "gpuAvg": t.gpuAvg.map({ $0 as Any }) ?? NSNull(), "gpuMax": t.gpuMax.map({ $0 as Any }) ?? NSNull(), "gpuCount": t.gpuSensors.count,
+                "otherCount": t.otherSensors.count,
+                "sensors": all.map { ["name": $0.name, "celsius": $0.celsius] },
+            ]
+        }
+        if let f = s.fans {
+            out["fans"] = f.map { ["index": $0.index, "rpm": $0.currentRPM, "min": $0.minRPM, "max": $0.maxRPM] }
+        }
+        if let p = s.power {
+            out["power"] = [
+                "chipW": p.chipWatts.map({ $0 as Any }) ?? NSNull(), "cpuW": p.cpuWatts.map({ $0 as Any }) ?? NSNull(), "gpuW": p.gpuWatts.map({ $0 as Any }) ?? NSNull(),
+                "aneW": p.aneWatts.map({ $0 as Any }) ?? NSNull(), "ramW": p.ramWatts.map({ $0 as Any }) ?? NSNull(), "dcsW": p.dcsWatts.map({ $0 as Any }) ?? NSNull(),
+                "gpuSramW": p.gpuSramWatts.map({ $0 as Any }) ?? NSNull(), "channels": p.channelCount,
+            ]
+        }
+        if let g = s.gpu {
+            out["gpu"] = ["allocGB": Double(g.allocBytes) / 1e9, "inUseGB": Double(g.inUseBytes) / 1e9]
+        }
+        if let n = s.net {
+            out["net"] = ["rxMBs": n.rxBytesPerSec / 1e6, "txMBs": n.txBytesPerSec / 1e6,
+                          "totalRxGB": Double(n.totalRx) / 1e9, "totalTxGB": Double(n.totalTx) / 1e9]
+        }
+        if let d = s.disk {
+            out["disk"] = [
+                "volumes": d.volumes.map { ["name": $0.name, "mount": $0.mountPoint,
+                                             "totalGB": Double($0.total) / 1e9, "availGB": Double($0.available) / 1e9] },
+                "readMBs": d.readRate.map({ $0 as Any }) ?? NSNull(), "writeMBs": d.writeRate.map({ $0 as Any }) ?? NSNull(),
+            ]
+        }
+        if let pr = s.procs {
+            func row(_ r: ProcRow) -> [String: Any] {
+                ["pid": Int(r.pid), "name": r.name, "rssMB": Double(r.rss) / 1e6,
+                 "cpuPct": r.cpuPct, "cpuSec": r.cpuSeconds]
+            }
+            out["procs"] = ["count": pr.processCount, "topCPU": pr.topCPU.map(row), "topMem": pr.topMemory.map(row)]
+        }
+
+        let valid = JSONSerialization.isValidJSONObject(out)
+        guard valid,
+              let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]),
+              let text = String(data: data, encoding: .utf8) else {
+            FileHandle.standardError.write("selftest: JSON encoding failed\n".data(using: .utf8)!)
+            return 1
+        }
+        print(text)
+        // Success = the two core modules produced readings.
+        return (s.cpu != nil && s.mem != nil) ? 0 : 1
+    }
+}

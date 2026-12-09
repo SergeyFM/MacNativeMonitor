@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2c39"/>
+      <stop offset="1" stop-color="#0e1018"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="229" fill="url(#bg)"/>
+  <rect x="2" y="2" width="1020" height="1020" rx="227" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="2"/>
+  <g stroke="#ffffff" stroke-opacity="0.07" stroke-width="2">
+  <line x1="133" y1="731" x2="891" y2="731"/>
+  <line x1="133" y1="592" x2="891" y2="592"/>
+  <line x1="133" y1="453" x2="891" y2="453"/>
+  <line x1="133" y1="313" x2="891" y2="313"/>
+  <line x1="259" y1="154" x2="259" y2="850"/>
+  <line x1="386" y1="154" x2="386" y2="850"/>
+  <line x1="512" y1="154" x2="512" y2="850"/>
+  <line x1="638" y1="154" x2="638" y2="850"/>
+  <line x1="765" y1="154" x2="765" y2="850"/>
+  </g>
+  <polyline points="148.3,786.8 254.4,731.1 360.4,759.0 466.5,675.4 572.6,703.3 678.7,619.7 784.8,647.6 875.7,564.0" fill="none" stroke="#64d2ff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="148.3,717.2 239.2,619.7 315.0,675.4 405.9,522.2 489.3,577.9 572.6,424.8 663.6,480.5 739.3,369.0 815.1,396.9 875.7,271.6" fill="none" stroke="#30d158" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="876" cy="272" r="30" fill="#30d158" opacity="0.30"/>
+  <circle cx="876" cy="272" r="13" fill="#ffffff"/>
+</svg>

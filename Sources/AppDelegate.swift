@@ -80,10 +80,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         if note.userInfo?["interval"] as? Bool == true {
             sampler.reschedule(interval: SettingsStore.shared.settings.refreshInterval)
         }
-        // Widget flags (incl. the v0.3 menu-bar checkboxes) changed: refresh
-        // the status line immediately so toggles take effect without waiting
-        // for the next sample.
-        if note.userInfo?["widgets"] as? Bool == true, let s = lastSample {
+        // Widget flags changed: refresh the status line immediately so toggles
+        // take effect without waiting for the next sample. v0.4: the
+        // "menuBar" flag arrives when only a status-bar checkbox was flipped.
+        if (note.userInfo?["widgets"] as? Bool == true ||
+            note.userInfo?["menuBar"] as? Bool == true), let s = lastSample {
             updateStatusTitle(s)
         }
     }

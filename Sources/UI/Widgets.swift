@@ -83,8 +83,8 @@ enum WidgetUI {
     }
 
     static func graph(_ parent: NSStackView, height: CGFloat,
-                      capacity: Int = 120, fixedMax: Double? = nil) -> GraphView {
-        let g = GraphView(capacity: capacity, fixedMax: fixedMax)
+                      fixedMax: Double? = nil) -> GraphView {
+        let g = GraphView(fixedMax: fixedMax)
         g.translatesAutoresizingMaskIntoConstraints = false
         g.heightAnchor.constraint(equalToConstant: height).isActive = true
         parent.addArrangedSubview(g)
@@ -458,6 +458,9 @@ final class ProcessWidget: MonitorWidget {
         let (card, box) = WidgetUI.card(title)
         cpuValue = WidgetUI.smallRow(box, text: "top CPU: —")
         memValue = WidgetUI.smallRow(box, text: "top MEM: —")
+        // v0.4: make the new cadence visible so the calmer list is not
+        // mistaken for a frozen one.
+        WidgetUI.smallRow(box, text: "CPU = 10 s average · list refreshes every 5 s")
         return card
     }
 

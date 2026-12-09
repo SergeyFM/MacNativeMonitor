@@ -5,10 +5,12 @@ import UniformTypeIdentifiers
 // full sensor model (SMC keys, IOHID temp patterns, IOReport rail names,
 // AGX memory keys) — everything needed to point the app at another Mac.
 // Export/import moves the whole configuration as one JSON file.
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let store: SettingsStore
     private var appearanceControl: NSSegmentedControl!
     private var intervalField: NSTextField!
+    /// v0.4: graph timeframe dropdown — one value, every graph reads it.
+    private var timeframeControl: NSPopUpButton!
     private var widgetChecks: [String: NSButton] = [:]
     /// v0.3: per-widget "show in menu-bar status line" checkbox.
     private var menuBarChecks: [String: NSButton] = [:]
@@ -16,6 +18,10 @@ final class SettingsWindowController: NSWindowController {
     private var listFields: [String: NSTextField] = [:]
     private var doubleFields: [String: NSTextField] = [:]
     private var settingsWindowObserver: Any?
+    /// v0.4: unsaved-changes tracking — snapshot of the saved settings so
+    /// the close prompt knows whether anything differs.
+    private var lastSavedJSON = ""
+    private var allowClose = false
 
     init(store: SettingsStore = .shared) {
         self.store = store
@@ -25,8 +31,10 @@ final class SettingsWindowController: NSWindowController {
             backing: .buffered, defer: false)
         window.title = "Mac Native Monitor — Settings"
         super.init(window: window)
+        window.delegate = self
         buildForm()
         loadValues()
+        markClean()
         window.center()
     }
 
@@ -64,10 +72,30 @@ final class SettingsWindowController: NSWindowController {
         intLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
         intervalField = NSTextField(string: "1.0")
         intervalField.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        // v0.4: applies as soon as the field is committed (Enter / focus loss).
+        intervalField.target = self
+        intervalField.action = #selector(intervalFieldChanged)
         intervalRow.addArrangedSubview(intLabel)
         intervalRow.addArrangedSubview(intervalField)
         intervalRow.addArrangedSubview(hintLabel("0.2 – 30"))
         content.addArrangedSubview(intervalRow)
+
+        // v0.4: graph timeframe dropdown — one value, every graph reads it.
+        let timeframeRow = NSStackView()
+        timeframeRow.orientation = .horizontal
+        timeframeRow.spacing = 8
+        let tfLabel = fieldLabel("Graph timeframe:")
+        tfLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        timeframeControl = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 140, height: 24), pullsDown: false)
+        for opt in MonitorSettings.timeframeOptions {
+            timeframeControl.addItem(withTitle: opt.label)
+        }
+        timeframeControl.target = self
+        timeframeControl.action = #selector(timeframeChanged(_:))
+        timeframeRow.addArrangedSubview(tfLabel)
+        timeframeRow.addArrangedSubview(timeframeControl)
+        timeframeRow.addArrangedSubview(hintLabel("applies to every graph"))
+        content.addArrangedSubview(timeframeRow)
 
         // --- Widgets ---
         // Each widget gets two checkboxes (v0.3): visible in the main window,
@@ -80,14 +108,16 @@ final class SettingsWindowController: NSWindowController {
             let row = NSStackView()
             row.orientation = .horizontal
             row.spacing = 8
-            let check = NSButton(checkboxWithTitle: entry.title, target: nil, action: nil)
+            let check = NSButton(checkboxWithTitle: entry.title, target: self,
+                                 action: #selector(widgetCheckChanged(_:)))
             check.tag = 0
             check.identifier = NSUserInterfaceItemIdentifier(entry.id)
             widgetChecks[entry.id] = check
             let spacer = NSView()
             spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
             spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let mb = NSButton(checkboxWithTitle: "Status bar", target: nil, action: nil)
+            let mb = NSButton(checkboxWithTitle: "Status bar", target: self,
+                              action: #selector(menuBarCheckChanged(_:)))
             mb.identifier = NSUserInterfaceItemIdentifier("menubar-" + entry.id)
             menuBarChecks[entry.id] = mb
             row.addArrangedSubview(check)
@@ -146,7 +176,7 @@ final class SettingsWindowController: NSWindowController {
         let resetBtn = NSButton(title: "Reset to defaults", target: self, action: #selector(resetSettings))
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let saveBtn = NSButton(title: "Save & Apply", target: self, action: #selector(saveAndApply))
+        let saveBtn = NSButton(title: "Save", target: self, action: #selector(saveAndApply))
         saveBtn.keyEquivalent = "\r"
         saveBtn.bezelStyle = .rounded
         saveBtn.controlSize = .large
@@ -249,6 +279,16 @@ final class SettingsWindowController: NSWindowController {
         let s = store.settings
         appearanceControl.selectedSegment = ["system", "dark", "light"].firstIndex(of: s.appearance) ?? 0
         intervalField.stringValue = String(format: "%g", s.refreshInterval)
+        // Timeframe dropdown: exact match when possible, closest otherwise.
+        let tfIdx: Int
+        if let exact = MonitorSettings.timeframeOptions.firstIndex(where: { $0.seconds == s.graphWindowSeconds }) {
+            tfIdx = exact
+        } else {
+            tfIdx = MonitorSettings.timeframeOptions.enumerated().min(by: {
+                abs($0.element.seconds - s.graphWindowSeconds) < abs($1.element.seconds - s.graphWindowSeconds)
+            })?.offset ?? 1
+        }
+        timeframeControl.selectItem(at: tfIdx)
         for (id, check) in widgetChecks {
             check.state = s.widgets.first(where: { $0.id == id })?.visible ?? false ? .on : .off
         }
@@ -309,6 +349,9 @@ final class SettingsWindowController: NSWindowController {
         guard let interval = Double(intervalField.stringValue.replacingOccurrences(of: ",", with: ".")),
               interval > 0 else { return false }
         s.refreshInterval = interval
+        let tfIdx = max(0, min(timeframeControl.indexOfSelectedItem,
+                               MonitorSettings.timeframeOptions.count - 1))
+        s.graphWindowSeconds = MonitorSettings.timeframeOptions[tfIdx].seconds
         s.widgets = WidgetCatalog.all.map { entry in
             WidgetConfig(id: entry.id, title: entry.title,
                          visible: widgetChecks[entry.id]?.state == .on,
@@ -364,6 +407,7 @@ final class SettingsWindowController: NSWindowController {
         let mode = ["system", "dark", "light"][sender.selectedSegment]
         AppearanceMode(rawValue: mode).apply()
         store.update({ $0.appearance = mode })  // saved immediately, per spec
+        markClean()
     }
 
     @objc private func saveAndApply() {
@@ -379,6 +423,7 @@ final class SettingsWindowController: NSWindowController {
         let widgetsChanged = s.widgets != old.widgets
         let intervalChanged = s.refreshInterval != old.refreshInterval
         store.update({ $0 = s }, widgetsChanged: widgetsChanged, intervalChanged: intervalChanged)
+        markClean()
         close()
     }
 
@@ -417,6 +462,7 @@ final class SettingsWindowController: NSWindowController {
                 self.store.update({ $0 = imported }, widgetsChanged: true, intervalChanged: true)
                 AppearanceMode(rawValue: imported.appearance).apply()
                 self.loadValues()
+                self.markClean()
                 self.flash(status: "Imported \(url.lastPathComponent)")
             } catch {
                 let a = NSAlert(error: error)
@@ -431,7 +477,115 @@ final class SettingsWindowController: NSWindowController {
         store.update({ $0 = MonitorSettings.defaultSettings }, widgetsChanged: true, intervalChanged: true)
         AppearanceMode(rawValue: "system").apply()
         loadValues()
+        markClean()
         flash(status: "Restored defaults")
+    }
+
+    // MARK: v0.4 immediate-apply handlers
+
+    /// v0.4: the refresh interval applies as soon as the field is committed
+    /// (Enter or focus loss) instead of waiting for Save.
+    @objc private func intervalFieldChanged() {
+        guard let v = Double(intervalField.stringValue.replacingOccurrences(of: ",", with: ".")),
+              v >= 0.2, v <= 30 else {
+            // Invalid input: snap the field back to the saved value so it
+            // never lies about what is in effect.
+            intervalField.stringValue = String(format: "%g", store.settings.refreshInterval)
+            flash(status: "Interval must be 0.2 – 30")
+            return
+        }
+        if abs(v - store.settings.refreshInterval) > 0.0001 {
+            store.update({ $0.refreshInterval = v }, intervalChanged: true)
+            flash(status: "Interval \(String(format: "%g", v)) s")
+        }
+        markClean()
+    }
+
+    /// v0.4: widget visibility applies the moment it is toggled.
+    @objc private func widgetCheckChanged(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        let on = sender.state == .on
+        store.update({
+            if let i = $0.widgets.firstIndex(where: { $0.id == id }) {
+                $0.widgets[i].visible = on
+            }
+        }, widgetsChanged: true)
+        markClean()
+    }
+
+    /// v0.4: the menu-bar checkbox applies the moment it is flipped — the
+    /// status line updates without pressing Save.
+    @objc private func menuBarCheckChanged(_ sender: NSButton) {
+        let raw = sender.identifier?.rawValue ?? ""
+        guard raw.hasPrefix("menubar-") else { return }
+        let id = String(raw.dropFirst("menubar-".count))
+        let on = sender.state == .on
+        store.update({
+            if let i = $0.widgets.firstIndex(where: { $0.id == id }) {
+                $0.widgets[i].menuBar = on
+            }
+        }, menuBarChanged: true)
+        markClean()
+    }
+
+    /// v0.4: the timeframe dropdown applies at once — every graph reads it.
+    @objc private func timeframeChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard idx >= 0, idx < MonitorSettings.timeframeOptions.count else { return }
+        let opt = MonitorSettings.timeframeOptions[idx]
+        if opt.seconds != store.settings.graphWindowSeconds {
+            store.update({ $0.graphWindowSeconds = opt.seconds })
+            flash(status: "Timeframe \(opt.label)")
+        }
+        markClean()
+    }
+
+    // MARK: v0.4 unsaved-changes tracking
+
+    /// Snapshot of the saved settings, used to detect unsaved edits before
+    /// closing the window.
+    private func snapshotJSON(_ s: MonitorSettings) -> String {
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys]
+        return (try? String(data: e.encode(s), encoding: .utf8)) ?? ""
+    }
+
+    private func markClean() {
+        lastSavedJSON = snapshotJSON(store.settings)
+    }
+
+    /// True when any form control differs from the saved settings.
+    private func hasUnsavedChanges() -> Bool {
+        guard !lastSavedJSON.isEmpty else { return false }
+        var s = store.settings
+        guard collect(into: &s) else { return true }   // invalid input counts as changed
+        return snapshotJSON(s) != lastSavedJSON
+    }
+
+    /// v0.4: ask before closing when there are unsaved changes.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if allowClose { return true }
+        guard hasUnsavedChanges() else { return true }
+        guard let window else { return true }
+        let a = NSAlert()
+        a.messageText = "Unsaved changes"
+        a.informativeText = "The settings window has changes that have not been saved."
+        a.addButton(withTitle: "Save")
+        a.addButton(withTitle: "Discard")
+        a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { [weak self] resp in
+            guard let self else { return }
+            switch resp {
+            case .alertFirstButtonReturn:
+                self.saveAndApply()          // persists, then closes
+            case .alertSecondButtonReturn:
+                self.allowClose = true
+                self.window?.close()
+            default:
+                break                          // Cancel: stay open
+            }
+        }
+        return false
     }
 
     /// Brief status hint in the window title (no modal interruption).

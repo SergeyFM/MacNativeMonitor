@@ -107,12 +107,15 @@ enum WidgetCatalog {
 // MARK: - Settings document
 
 struct MonitorSettings: Codable, Equatable {
-    static let currentSchemaVersion = 2
+    static let currentSchemaVersion = 3
 
     var schemaVersion = MonitorSettings.currentSchemaVersion
     /// "system" | "dark" | "light"
     var appearance = "system"
     var refreshInterval: Double = 1.0
+    /// v0.4: time window (seconds) every graph displays. The dropdown in
+    /// Settings → General writes this; all charts read it live.
+    var graphWindowSeconds: Double = 120
     var sensors = SensorConfig()
     var widgets = WidgetCatalog.defaultWidgets()
     /// v0.3: main window content size, persisted across launches.
@@ -133,9 +136,19 @@ struct MonitorSettings: Codable, Equatable {
     init() {}
 
     enum CodingKeys: String, CodingKey {
-        case schemaVersion, appearance, refreshInterval, sensors, widgets
+        case schemaVersion, appearance, refreshInterval, graphWindowSeconds
+        case sensors, widgets
         case windowWidth, windowHeight
     }
+
+    /// v0.4: selectable graph timeframes (label, seconds). Persisted as
+    /// `graphWindowSeconds`; unknown values snap to the nearest option.
+    static let timeframeOptions: [(label: String, seconds: Double)] = [
+        ("30 seconds", 30), ("1 minute", 60), ("2 minutes", 120), ("5 minutes", 300),
+        ("15 minutes", 900), ("30 minutes", 1800), ("1 hour", 3600),
+    ]
+    static let minGraphWindow = 15.0
+    static let maxGraphWindow = 3600.0
 
     // Tolerant decode so v0.2 files (no window size, no menuBar flags) load.
     init(from decoder: Decoder) throws {
@@ -143,6 +156,7 @@ struct MonitorSettings: Codable, Equatable {
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? MonitorSettings.currentSchemaVersion
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? "system"
         refreshInterval = try c.decodeIfPresent(Double.self, forKey: .refreshInterval) ?? 1.0
+        graphWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .graphWindowSeconds) ?? 120
         sensors = try c.decodeIfPresent(SensorConfig.self, forKey: .sensors) ?? SensorConfig()
         widgets = try c.decodeIfPresent([WidgetConfig].self, forKey: .widgets) ?? WidgetCatalog.defaultWidgets()
         windowWidth = try c.decodeIfPresent(Double.self, forKey: .windowWidth) ?? 460
@@ -166,6 +180,7 @@ struct MonitorSettings: Codable, Equatable {
     mutating func sanitize() {
         if !["system", "dark", "light"].contains(appearance) { appearance = "system" }
         refreshInterval = min(max(refreshInterval, 0.2), 30.0)
+        graphWindowSeconds = min(max(graphWindowSeconds, MonitorSettings.minGraphWindow), MonitorSettings.maxGraphWindow)
         windowWidth = min(max(windowWidth, MonitorSettings.minWindowWidth), MonitorSettings.maxWindowWidth)
         windowHeight = min(max(windowHeight, MonitorSettings.minWindowHeight), MonitorSettings.maxWindowHeight)
         reconcileWidgets()
@@ -177,7 +192,9 @@ struct MonitorSettings: Codable, Equatable {
 
 extension Notification.Name {
     /// Posted after settings are saved. UserInfo: ["widgets": Bool] whether
-    /// the widget list changed (host should rebuild), ["interval": Bool].
+    /// the widget list changed (host should rebuild), ["interval": Bool],
+    /// ["menuBar": Bool] whether a status-line checkbox flipped (host should
+    /// refresh the menu-bar title only — no widget rebuild).
     static let settingsDidChange = Notification.Name("MacNativeMonitorSettingsDidChange")
 }
 
@@ -224,7 +241,8 @@ final class SettingsStore {
     }
 
     @discardableResult
-    func save(postNotification: Bool = true, widgetsChanged: Bool = false, intervalChanged: Bool = false) -> Bool {
+    func save(postNotification: Bool = true, widgetsChanged: Bool = false,
+              intervalChanged: Bool = false, menuBarChanged: Bool = false) -> Bool {
         let snapshot = settings
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -240,6 +258,7 @@ final class SettingsStore {
             var info: [String: Any] = [:]
             if widgetsChanged { info["widgets"] = true }
             if intervalChanged { info["interval"] = true }
+            if menuBarChanged { info["menuBar"] = true }
             NotificationCenter.default.post(name: .settingsDidChange, object: self, userInfo: info.isEmpty ? nil : info)
         }
         return true
@@ -247,12 +266,14 @@ final class SettingsStore {
 
     /// Mutate under lock, then save + notify.
     func update(_ mutate: (inout MonitorSettings) -> Void,
-                widgetsChanged: Bool = false, intervalChanged: Bool = false) {
+                widgetsChanged: Bool = false, intervalChanged: Bool = false,
+                menuBarChanged: Bool = false) {
         lock.lock()
         mutate(&_settings)
         _settings.sanitize()
         lock.unlock()
-        save(postNotification: true, widgetsChanged: widgetsChanged, intervalChanged: intervalChanged)
+        save(postNotification: true, widgetsChanged: widgetsChanged,
+             intervalChanged: intervalChanged, menuBarChanged: menuBarChanged)
     }
 
     /// Persist the main window's content size (v0.3). Called debounced from

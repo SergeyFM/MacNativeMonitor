@@ -32,6 +32,7 @@ li { margin: 2px 0; }
 </head>
 <body>
 <h1>Mac Native Monitor</h1>
+<p><img src="img/logo-512.png" alt="Mac Native Monitor" width="128"></p>
 <p>A native macOS system monitor for Apple Silicon Macs. It shows what your machine
 is actually doing — CPU, GPU, memory, temperatures, fans, per-rail power draw,
 disk and network traffic — in one resizable window and an optional menu-bar
@@ -48,7 +49,7 @@ run, whether the fans are keeping up, and how much network and disk traffic
 flows — sampled every second, drawn as live graphs, and exportable as a single
 settings file. Everything works without sudo because every metric comes from a
 sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of each one).</p>
-<h2>Features (v0.3)</h2>
+<h2>Features (v0.4)</h2>
 <table>
 <thead>
 <tr>
@@ -105,34 +106,36 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 <tr>
 <td>Processes</td>
-<td>count, top CPU, top memory</td>
+<td>count, top CPU (<strong>10 s average</strong>, list refreshes every 5 s), top memory</td>
 <td><code>libproc</code></td>
 </tr>
 </tbody>
 </table>
-<p>What's new since v0.2:</p>
+<p>What's new since v0.3:</p>
 <ul>
-<li><strong>Every metric is a graph now</strong> — CPU, memory, GPU, temperatures, fans,
-  power and disks all draw live charts; each chart has light gridlines,
-  labeled Y axis (values) and X axis (time: <code>now</code>, <code>30s</code>, <code>60s</code>, …), a color
-  legend with the current value, and a "dot grows from the left" animation as
-  new samples arrive (no more stretched first-line).</li>
-<li><strong>Multi-series overlay</strong> — fans of all blades, network ↓RX/↑TX, disk
-  read/write and power rails are drawn on the <em>same</em> chart in different
-  colors. Each series auto-scales independently, so a small signal never
-  disappears under a large one.</li>
-<li><strong>GPU utilization graph</strong> — the <code>Device Utilization %</code> key of the
-  <code>AGXAccelerator</code> IOKit service (validated on M2 Ultra; the key name is
-  configurable in Settings in case Apple renames it).</li>
-<li><strong>Window size is remembered</strong> — resize the window and it is saved to
-  <code>settings.json</code> (debounced) and restored on the next launch, with a
-  sanity minimum size (380×480).</li>
-<li><strong>Menu-bar indicators are per-widget checkboxes</strong> — in Settings ▸ Widgets,
-  every widget has a <em>Visible</em> checkbox (main window) and a <em>Status bar</em>
-  checkbox (menu-bar readout: <code>⚡11% ▦64G 🌡60° 43W</code> style). Choose exactly
-  which indicators appear in the macOS menu bar.</li>
-<li><strong>Smaller toolbar</strong> — Appearance and Settings are now compact icon-only
-  buttons (hover for tooltips).</li>
+<li><strong>Two columns when the window is wide</strong> — once the content area is at
+  least 820 pt wide, widget cards pack into <strong>two height-balanced columns</strong>
+  (catalog order preserved); narrowing the window falls back to one column.</li>
+<li><strong>Graph timeframe dropdown</strong> — Settings ▸ General ▸ <em>Graph timeframe</em>
+  (30 s … 1 h) sets the visible time window of <strong>every</strong> graph at once;
+  axis labels rescale immediately. The setting applies as soon as you pick
+  it — no Save needed.</li>
+<li><strong>Save semantics, hardened</strong> — the button is now just <strong>Save</strong>, and
+  closing the Settings window with unsaved changes asks <strong>Save / Discard /
+  Cancel</strong>. Controls with an immediate effect (per-widget <em>Status bar</em>
+  checkboxes, appearance, graph timeframe, refresh interval once committed)
+  apply and persist right away; everything else is written to disk <strong>only</strong>
+  when you press Save.</li>
+<li><strong>Smooth graph scrolling</strong> — a shared 30 Hz repaint timer slides the
+  charts between sampler ticks, so motion stays fluid even at the 0.2 s
+  refresh interval; the timer sleeps when no graph is on screen.</li>
+<li><strong>Process list: 10 s CPU averages</strong> — the table refreshes every 5 s and
+  the CPU column shows each process's average utilization over the previous
+  10 s (noted in the list footer), so transient spikes stop jittering the
+  rankings.</li>
+<li><strong>App icon</strong> — generated programmatically (<code>tools/make_icon.swift</code> →
+  <code>img/</code>: <code>AppIcon.icns</code>, <code>AppIcon.iconset</code>, <code>logo-512.png</code>), embedded in
+  the app bundle, and used as the logo above.</li>
 </ul>
 <p><img alt="Settings window" src="screenshots/settings.png" /></p>
 <h2>Build &amp; run</h2>
@@ -186,6 +189,7 @@ model can be shipped to another.</p>
 <li>[x] v0.1 — CPU/RAM/GPU-mem/temps/fans/power-rails/disks/net/processes, menu-bar readout, <code>--selftest</code></li>
 <li>[x] v0.2 — widget system (registry-driven cards), settings JSON export/import, dark/light/system appearance, resizable window</li>
 <li>[x] v0.3 — graphs for every metric with axes/grid/legend, multi-series overlays (fans, net, disks, power rails), GPU utilization graph, persisted window size, per-widget menu-bar indicators, icon-only toolbar</li>
+<li>[x] v0.4 — two-column layout at wide widths, graph timeframe dropdown, smooth 30 Hz graph scrolling, 10 s-average process list (5 s refresh), Save-only persistence with unsaved-changes prompt, immediate-effect controls, generated app icon</li>
 <li>[ ] next — CPU P/E cluster grouping + per-cluster frequency, GPU frequency, battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases</li>
 </ul>
 <h2>Credits / prior art</h2>

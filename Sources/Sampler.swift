@@ -14,10 +14,22 @@ struct Sample {
     var procs: ProcSample?
 }
 
-// Rolling history for the graphs (~2 minutes at 1 Hz).
+// Rolling history for the graphs. Capacity is derived live from the
+// configured timeframe + refresh interval (v0.4) instead of a fixed count.
 final class History {
-    static let capacity = 120
+    /// Hard memory cap per series: 1 h window at the 0.2 s interval needs
+    /// 18 000 samples; anything beyond this is clamped.
+    static let maxSamples = 20_000
     static let maxFans = 8
+
+    /// v0.4: samples retained/displayed, read live from Settings so the
+    /// timeframe dropdown affects every graph without a rebuild.
+    var capacity: Int {
+        let sps = max(0.05, SettingsStore.shared.settings.refreshInterval)
+        let want = Int(ceil(SettingsStore.shared.settings.graphWindowSeconds / sps))
+        return min(Self.maxSamples, max(8, want))
+    }
+
     var cpuPct: [Double] = []
     var memPct: [Double] = []
     var gpuUtilPct: [Double] = []
@@ -36,9 +48,10 @@ final class History {
     var fanRPM: [[Double]] = []
 
     func append(_ s: Sample) {
+        let cap = capacity
         func push(_ arr: inout [Double], _ v: Double?) {
             if let v { arr.append(v) }
-            if arr.count > Self.capacity { arr.removeFirst(arr.count - Self.capacity) }
+            if arr.count > cap { arr.removeFirst(arr.count - cap) }
         }
         push(&cpuPct, s.cpu?.totalPct)
         push(&memPct, s.mem?.usedPct)
@@ -59,8 +72,8 @@ final class History {
             while fanRPM.count < min(fans.count, Self.maxFans) { fanRPM.append([]) }
             for (i, f) in fans.prefix(Self.maxFans).enumerated() {
                 fanRPM[i].append(f.currentRPM)
-                if fanRPM[i].count > Self.capacity {
-                    fanRPM[i].removeFirst(fanRPM[i].count - Self.capacity)
+                if fanRPM[i].count > cap {
+                    fanRPM[i].removeFirst(fanRPM[i].count - cap)
                 }
             }
         }
@@ -94,7 +107,7 @@ final class Sampler {
         self.gpu = GpuSampler(store: store)
     }
 
-    func tickSync() -> Sample {
+    func tickSync(procsForce: Bool = false) -> Sample {
         var s = Sample()
         s.cpu = cpu.sample()
         s.mem = mem.sample()
@@ -104,7 +117,9 @@ final class Sampler {
         s.gpu = gpu.sample()
         s.net = net.sample()
         s.disk = disk.sample()
-        s.procs = procs.sample()
+        // v0.4: the process list republishes on its own 5 s cadence with
+        // 10 s averages; `procsForce` bypasses the cadence (selftest).
+        s.procs = procs.sample(force: procsForce)
         history.append(s)
         return s
     }
@@ -142,7 +157,7 @@ enum SelfTest {
         let sampler = Sampler()
         _ = sampler.tickSync() // baseline tick (power/rates need two samples)
         Thread.sleep(forTimeInterval: 2.0)
-        let s = sampler.tickSync()
+        let s = sampler.tickSync(procsForce: true) // force: verify the 10 s-average path
 
         var out: [String: Any] = [:]
         out["system"] = [

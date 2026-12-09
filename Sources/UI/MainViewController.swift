@@ -1,7 +1,10 @@
 import AppKit
 
 // Main monitor window host: assembles the visible widgets listed in
-// Settings into a vertically stacked, width-stretching card list. Widgets
+// Settings into width-stretching cards. One column at normal widths;
+// v0.4: once the content is at least `twoColumnMinWidth` wide, the layout
+// switches to TWO columns (greedy height-balanced packing, catalog order
+// preserved within each column) and switches back when narrowed. Widgets
 // resize with the window (stack alignment .width + custom views draw from
 // bounds). Window profiles (named widget arrangements) can be added later
 // by swapping the widget list source — the host contract stays the same.
@@ -11,8 +14,20 @@ final class MainViewController: NSViewController {
         didSet { widgets.forEach { $0.history = history } }
     }
 
+    /// v0.4: content width (points) at which the layout switches to two
+    /// columns. Below this the single full-width column is kept.
+    static let twoColumnMinWidth: CGFloat = 820
+
+    /// Estimated card heights (points) used only to balance the two columns
+    /// greedily; small errors just make the columns slightly uneven.
+    private static let estimatedHeights: [String: CGFloat] = [
+        "system": 78, "cpu": 132, "memory": 104, "gpu": 156, "temps": 104,
+        "fans": 104, "power": 120, "disks": 96, "network": 120, "processes": 92,
+    ]
+
     private var widgets: [MonitorWidget] = []
     private var rootStack: NSStackView!
+    private var twoColumnMode = false
 
     override func loadView() {
         let scroll = NSScrollView()
@@ -62,8 +77,27 @@ final class MainViewController: NSViewController {
         }
     }
 
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        updateColumnModeIfNeeded()
+    }
+
+    /// v0.4: switch between one/two columns when the width crosses the
+    /// threshold. Also called from apply(_:) as a safety net in case the
+    /// layout pass does not deliver a resize.
+    private func updateColumnModeIfNeeded() {
+        guard let root = rootStack else { return }
+        let w = root.frame.width > 0 ? root.frame.width : view.bounds.width - 28
+        let want = w >= Self.twoColumnMinWidth
+        if want != twoColumnMode {
+            twoColumnMode = want
+            rebuildWidgets()
+        }
+    }
+
     /// Rebuild the card list from the current settings (visible widgets,
-    /// catalog order). Called on load and after widget-visibility changes.
+    /// catalog order). Called on load, after widget-visibility changes and
+    /// when the one/two-column mode flips.
     private func rebuildWidgets() {
         guard let root = rootStack else { return }
         for v in root.arrangedSubviews {
@@ -71,21 +105,65 @@ final class MainViewController: NSViewController {
             v.removeFromSuperview()
         }
         widgets = []
+
         let configs = SettingsStore.shared.settings.widgets.filter(\.visible)
-        for (i, cfg) in configs.enumerated() {
+        var built: [(MonitorWidget, NSView)] = []
+        for cfg in configs {
             guard let w = WidgetRegistry.make(cfg.id) else { continue }
             w.history = history
-            if i > 0 { root.addArrangedSubview(WidgetUI.spacer()) }
-            root.addArrangedSubview(w.makeCard())
+            built.append((w, w.makeCard()))
             widgets.append(w)
         }
+
+        if twoColumnMode && built.count >= 2 {
+            // --- two columns (v0.4) ---
+            root.orientation = .horizontal
+            root.alignment = .top
+            root.spacing = 12
+            root.distribution = .fillEqually
+            let col1 = makeColumn()
+            let col2 = makeColumn()
+            root.addArrangedSubview(col1)
+            root.addArrangedSubview(col2)
+            // Greedy packing: each card goes into the column that is
+            // currently shorter, catalog order preserved within each column.
+            var heights: [CGFloat] = [0, 0]
+            for (w, card) in built {
+                let target = heights[0] <= heights[1] ? 0 : 1
+                let col = target == 0 ? col1 : col2
+                if !col.arrangedSubviews.isEmpty { col.addArrangedSubview(WidgetUI.spacer()) }
+                col.addArrangedSubview(card)
+                heights[target] += (Self.estimatedHeights[w.id] ?? 100) + 8
+            }
+        } else {
+            // --- single column ---
+            root.orientation = .vertical
+            root.alignment = .width
+            root.spacing = 2
+            root.distribution = .fill
+            for (i, pair) in built.enumerated() {
+                if i > 0 { root.addArrangedSubview(WidgetUI.spacer()) }
+                root.addArrangedSubview(pair.1)
+            }
+        }
+
         // Enforce full-width layout explicitly (NSStackView .width alignment
         // alone proved unreliable — cards shrank to content and trailing-aligned).
         WidgetUI.forceWidths(in: root)
         root.layoutSubtreeIfNeeded()
     }
 
+    private func makeColumn() -> NSStackView {
+        let col = NSStackView()
+        col.orientation = .vertical
+        col.alignment = .width
+        col.spacing = 2
+        col.translatesAutoresizingMaskIntoConstraints = false
+        return col
+    }
+
     func apply(_ s: Sample) {
+        updateColumnModeIfNeeded()
         for w in widgets { w.apply(s) }
     }
 }

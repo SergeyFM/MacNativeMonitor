@@ -88,3 +88,56 @@ Probe runs + `macmon pipe` oracle, 2026-12-08:
    `init(from:)`/`init(for:)` fallbacks in `Settings.swift`, and consumers
    carry their own fallbacks (e.g. `cfg.gpuUtilKey ?? "Device Utilization %"`).
    Never trust `var x: T = default` to survive an old JSON file.
+
+## v0.5 indicator research (2026-12-09)
+
+Full probe write-up: `research/v0.5-indicator-findings.md` (IOReport
+inventory of 9853 channels / 944 groups, SMC direct-read probe, IOHID
+census ×2, macmon oracle cross-check). Summary of what it settled:
+
+### Shipped in v0.5
+- **Wall power**: SMC `PDTR` (flt) = total adapter input power (macmon
+  `get_smc_power("PDTR")` recipe; 40.9 W idle, 149.6 W under load per
+  oracle). `PSTR` is a byte-identical mirror — skip. `PDBR`/`PBwo` absent
+  (headless Mac Studio).
+- **Thermal state**: `ProcessInfo.thermalState` (public API).
+- **SSD temperature**: IOHID service `NAND CH0 temp` (43.0 °C) — un-excluded
+  from the temp list into `ssdTempNamePatterns`.
+- **tcal cleanup**: the 4 `PMU tcal` IOHID services are calibration
+  references (constant 51.850 °C in every sample) — excluded; the 24 live
+  `PMU TP*s/TP*g` package sensors remain as "other".
+- **Memory bandwidth**: IOReport AMC counters (255 channels).
+
+### Verified, NOT yet implemented (next-cycle candidates)
+- **Per-core + P/E-cluster CPU frequency MHz** (biggest gap vs macmon):
+  IOReport `CPU Stats|CPU Core Performance States` — 24 residency channels
+  `DIE_<d>_{E,P}CPU_CPU<n>` with states IDLE + V-state names, 24M ticks —
+  crossed with IORegistry `AppleARMIODevice` (pmgr) DVFS tables:
+  `voltage-states1-sram` = E-cluster (6 states, 912–2424 MHz),
+  `voltage-states5-sram` = P-cluster (17 states, 702–3504 MHz); 8-byte LE
+  pairs freq-u32@0 / volt-u32@4, MHz = freq/1e6 (macmon `get_dvfs_mhz`).
+  Non-`-sram` copies have freq=0 — must use the `-sram` variants. Oracle
+  cross-check: pcpu 3501 / ecpu 2200 MHz. Method: per-state residency
+  deltas → Σ(state×freq)/Δt over the interval.
+- **GPU frequency MHz**: same machinery — `GPU Stats|GPU Performance States`
+  (GPUPH/BSTGPUPH states OFF,P1..P8) × `voltage-states9` (9 states, max
+  1398 MHz). Oracle: gpu_freq 1390 MHz.
+- **P/E cluster topology labels**: sysctl `hw.perflevel0.name`
+  (=Performance, 16 cores, l2c 16 MB) / `hw.perflevel1.name`
+  (=Efficiency, 8 cores, l2c 4 MB) — static, for per-core UI grouping.
+- Keys are SoC-generation-dependent (M5+ uses `acc-clusters` discovery
+  instead) — keep the table property names configurable if porting.
+
+### Negatives (do not re-probe)
+- No `machdep.xcpm.*`, `hw.cpufrequency`, `hw.npu*` sysctls on Apple
+  Silicon; no CPU/GPU frequency sysctls at all.
+- No battery SMC keys (bacc/bclt/bcat…), no ambient (Ta0B/Ta0P), no GPU
+  SMC temps (TG0D/Tg0D) — desktop facts.
+- `AppleSmartBattery PowerTelemetryData` accumulators exist but are noisy
+  (SystemPowerIn=0 instantaneous, 782k error count) — PDTR strictly better.
+- AGXAccelerator `PerformanceStatistics` has nothing beyond util+mem worth
+  adding (Tiler/Renderer splits add little).
+- GPU Throttler Counters (7 ch), NVMe time-weighted throttle stats, SoC
+  Events (186 ch), PPM ferocity counters: nonzero/zero but semantics
+  unverified — skipped deliberately.
+- SMC die temps (Tp09/Tp0A/…, Tf0A/…) duplicate IOHID sensors — skip.

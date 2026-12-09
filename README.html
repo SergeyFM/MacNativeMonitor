@@ -49,7 +49,7 @@ run, whether the fans are keeping up, and how much network and disk traffic
 flows — sampled every second, drawn as live graphs, and exportable as a single
 settings file. Everything works without sudo because every metric comes from a
 sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of each one).</p>
-<h2>Features (v0.4)</h2>
+<h2>Features (v0.5)</h2>
 <table>
 <thead>
 <tr>
@@ -61,12 +61,12 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 <tbody>
 <tr>
 <td>System</td>
-<td>chip, model, macOS, cores, RAM, uptime</td>
-<td><code>sysctl</code></td>
+<td>chip, model, macOS, cores, RAM, uptime, <strong>thermal pressure state</strong></td>
+<td><code>sysctl</code>, <code>ProcessInfo</code></td>
 </tr>
 <tr>
 <td>CPU</td>
-<td>total + per-core utilization %, live graph, per-core bars</td>
+<td>total + per-core utilization %, live graph, per-core bars <strong>with % digits</strong></td>
 <td><code>host_statistics64</code> / <code>host_processor_info</code></td>
 </tr>
 <tr>
@@ -81,7 +81,7 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 <tr>
 <td>Temperatures</td>
-<td>CPU/GPU sensor names + °C, CPU/GPU series on one graph</td>
+<td>CPU/GPU sensor names + °C, <strong>SSD (NAND) temperature</strong>, CPU/GPU series on one graph</td>
 <td>IOHID temperature sensors (0xff00/5)</td>
 </tr>
 <tr>
@@ -91,8 +91,13 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 <tr>
 <td>Power</td>
-<td>chip/CPU/GPU/DRAM/DCS/ANE/GPU-SRAM watts, multi-rail graph</td>
-<td>IOReport "Energy Model" deltas</td>
+<td>chip/CPU/GPU/DRAM/DCS/ANE/GPU-SRAM watts <strong>+ wall/adapter input power</strong>, multi-rail graph</td>
+<td>IOReport "Energy Model" deltas, AppleSMC (<code>PDTR</code>)</td>
+</tr>
+<tr>
+<td>Memory Bandwidth</td>
+<td>read/write GB/s across all memory channels, live graph</td>
+<td>IOReport AMC counters</td>
 </tr>
 <tr>
 <td>Disks</td>
@@ -111,31 +116,32 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 </tbody>
 </table>
-<p>What's new since v0.3:</p>
+<p>What's new since v0.4:</p>
 <ul>
-<li><strong>Two columns when the window is wide</strong> — once the content area is at
-  least 820 pt wide, widget cards pack into <strong>two height-balanced columns</strong>
-  (catalog order preserved); narrowing the window falls back to one column.</li>
-<li><strong>Graph timeframe dropdown</strong> — Settings ▸ General ▸ <em>Graph timeframe</em>
-  (30 s … 1 h) sets the visible time window of <strong>every</strong> graph at once;
-  axis labels rescale immediately. The setting applies as soon as you pick
-  it — no Save needed.</li>
-<li><strong>Save semantics, hardened</strong> — the button is now just <strong>Save</strong>, and
-  closing the Settings window with unsaved changes asks <strong>Save / Discard /
-  Cancel</strong>. Controls with an immediate effect (per-widget <em>Status bar</em>
-  checkboxes, appearance, graph timeframe, refresh interval once committed)
-  apply and persist right away; everything else is written to disk <strong>only</strong>
-  when you press Save.</li>
-<li><strong>Smooth graph scrolling</strong> — a shared 30 Hz repaint timer slides the
-  charts between sampler ticks, so motion stays fluid even at the 0.2 s
-  refresh interval; the timer sleeps when no graph is on screen.</li>
-<li><strong>Process list: 10 s CPU averages</strong> — the table refreshes every 5 s and
-  the CPU column shows each process's average utilization over the previous
-  10 s (noted in the list footer), so transient spikes stop jittering the
-  rankings.</li>
-<li><strong>App icon</strong> — generated programmatically (<code>tools/make_icon.swift</code> →
-  <code>img/</code>: <code>AppIcon.icns</code>, <code>AppIcon.iconset</code>, <code>logo-512.png</code>), embedded in
-  the app bundle, and used as the logo above.</li>
+<li><strong>Grafana-style hover crosshair</strong> — moving the mouse over any graph draws
+  a vertical guide at the cursor with a marker dot and a <strong>value chip</strong>
+  showing what each series reads at that exact time; the crosshair sits
+  above lines and legends and disappears on exit.</li>
+<li><strong>Four new indicators</strong> — <strong>wall/adapter input power</strong> (SMC <code>PDTR</code>, the
+  total system draw including conversion losses — reads higher than the chip
+  rails), <strong>SSD (NAND) temperature</strong> (captured from the storage sensors that
+  used to be excluded, shown on the Disks card), <strong>thermal pressure state</strong>
+  (nominal/fair/serious/critical from <code>ProcessInfo</code>, shown on the System
+  card), and <strong>memory bandwidth</strong> (read/write GB/s over all 255 AMC
+  channels, in its own widget and status-bar segment).</li>
+<li><strong>Status bar, fixed geometry</strong> — all fans are listed with <strong>full RPM
+  numbers</strong> (no <code>K</code> abbreviation), and every field is a constant-width
+  monospaced slot, so the menu-bar item no longer changes length as values
+  tick. The per-widget <em>Status bar</em> checkbox now only appears for widgets
+  that can actually render in the menu bar (System and Processes cannot).</li>
+<li><strong>Power card shows its numbers</strong> — the card header carries the chip watt
+  value and the detail line lists every rail plus the wall-power reading.</li>
+<li><strong>Bigger, clearer graphs</strong> — every graph is <strong>50 % taller</strong> (56 → 84 pt),
+  and the CPU per-core bars now carry their percentage digits underneath.</li>
+<li><strong>Settings polish</strong> — 20 pt padding between the content and the window
+  edges; settings files from older versions keep loading (a tolerant decoder
+  fills in keys added since — schema version 4); new rows for the SSD
+  temperature patterns and the wall-power SMC key.</li>
 </ul>
 <p><img alt="Settings window" src="screenshots/settings.png" /></p>
 <h2>Build &amp; run</h2>
@@ -165,16 +171,18 @@ model can be shipped to another.</p>
   declares the <em>private</em> Apple interfaces and is exposed to Swift through a
   <code>module.modulemap</code> (<code>import Shim</code>):</li>
 <li><strong>IOReport</strong> — "Energy Model" power rails (417 delta channels on M2
-    Ultra) and GPU statistics;</li>
+    Ultra), GPU statistics, and the AMC memory-bandwidth counters;</li>
 <li><strong>IOKit</strong> — <code>AGXAccelerator</code> <code>PerformanceStatistics</code> (GPU memory +
     utilization), <code>IOBlockStorageDriver</code> disk I/O statistics;</li>
-<li><strong>AppleSMC</strong> (<code>IOConnectCallStructMethod</code>) — fan RPM/min/max;</li>
+<li><strong>AppleSMC</strong> (<code>IOConnectCallStructMethod</code>) — fan RPM/min/max and
+    wall/adapter input power (<code>PDTR</code>), through one shared reader;</li>
 <li><strong>IOHIDEventSystem</strong> — temperature sensors (usage page 0xff00/5);</li>
 <li><strong>sysctl / libproc / host_statistics64</strong> — CPU ticks, RAM breakdown,
     network IFMIB counters, process table.</li>
 <li><strong>Architecture</strong> — one file per sampler (<code>Sources/Modules/*.swift</code>)
   returning plain value structs; <code>Sampler.swift</code> orchestrates ticks on a
-  background queue and owns rolling 120-sample history; <code>Sources/UI/</code> is pure
+  background queue and owns the rolling time-based history (buffer sized to
+  the configured graph timeframe, hard memory cap); <code>Sources/UI/</code> is pure
   AppKit; widgets are built from a registry so they can be shown/hidden/
   reordered from Settings. Two-sample deltas compute watts/rates; the first
   tick only primes baselines.</li>
@@ -190,6 +198,7 @@ model can be shipped to another.</p>
 <li>[x] v0.2 — widget system (registry-driven cards), settings JSON export/import, dark/light/system appearance, resizable window</li>
 <li>[x] v0.3 — graphs for every metric with axes/grid/legend, multi-series overlays (fans, net, disks, power rails), GPU utilization graph, persisted window size, per-widget menu-bar indicators, icon-only toolbar</li>
 <li>[x] v0.4 — two-column layout at wide widths, graph timeframe dropdown, smooth 30 Hz graph scrolling, 10 s-average process list (5 s refresh), Save-only persistence with unsaved-changes prompt, immediate-effect controls, generated app icon</li>
+<li>[x] v0.5 — Grafana-style hover crosshair with value chips, wall power (SMC <code>PDTR</code>) + SSD temperature + thermal-pressure state + memory-bandwidth indicators, full-fan status-bar readout with fixed-width fields, graphs 50 % taller, per-core digits, settings padding + tolerant decoding (schema 4)</li>
 <li>[ ] next — CPU P/E cluster grouping + per-cluster frequency, GPU frequency, battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases</li>
 </ul>
 <h2>Credits / prior art</h2>

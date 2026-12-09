@@ -40,7 +40,7 @@ void *IOReportCopyAllChannels(unsigned long long a, unsigned long long b);
 
 // --- thin C wrappers -------------------------------------------------------
 
-void *MRChannelsInGroup(const char *group, const char *subgroup) {
+static inline void *MRChannelsInGroup(const char *group, const char *subgroup) {
     CFStringRef g = CFStringCreateWithCString(kCFAllocatorDefault, group, kCFStringEncodingUTF8);
     CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, subgroup, kCFStringEncodingUTF8);
     void *r = (void *)IOReportCopyChannelsInGroup(g, s, 0, 0, 0);
@@ -49,22 +49,22 @@ void *MRChannelsInGroup(const char *group, const char *subgroup) {
     return r;
 }
 
-void *MRCreateSubscription(void *channels) {
+static inline void *MRCreateSubscription(void *channels) {
     CFDictionaryRef out = NULL;
     void *sub = IOReportCreateSubscription(NULL, (CFDictionaryRef)channels, &out, 0, NULL);
     if (out) CFRelease(out);
     return sub;
 }
 
-void *MRCreateSamples(void *subscription, void *channels) {
+static inline void *MRCreateSamples(void *subscription, void *channels) {
     return (void *)IOReportCreateSamples(subscription, (CFDictionaryRef)channels, NULL);
 }
 
-void *MRCreateSamplesDelta(void *s1, void *s2) {
+static inline void *MRCreateSamplesDelta(void *s1, void *s2) {
     return (void *)IOReportCreateSamplesDelta((CFDictionaryRef)s1, (CFDictionaryRef)s2, NULL);
 }
 
-void *MRAccessDeltaChannels(void *delta) {
+static inline void *MRAccessDeltaChannels(void *delta) {
     if (!delta) return NULL;
     return (void *)CFDictionaryGetValue((const CFDictionaryRef)delta, CFSTR("IOReportChannels"));
 }
@@ -73,7 +73,7 @@ static inline long MRAccessArrayCount(void *arr) {
     return arr ? (long)CFArrayGetCount((const CFArrayRef)arr) : 0;
 }
 
-void *MRAccessArrayItem(void *arr, long idx) {
+static inline void *MRAccessArrayItem(void *arr, long idx) {
     if (!arr) return NULL;
     return (void *)CFArrayGetValueAtIndex((const CFArrayRef)arr, idx);
 }
@@ -84,22 +84,22 @@ static inline int MRCStringCopy(void *cfstr, char *buf, int bufSize) {
     return ok ? 1 : 0;
 }
 
-void *MRCopyAllChannels(void) { return (void *)IOReportCopyAllChannels(0, 0); }
+static inline void *MRCopyAllChannels(void) { return (void *)IOReportCopyAllChannels(0, 0); }
 
-void *MRChannelGroup(void *item) { return (void *)IOReportChannelGetGroup(item); }
-void *MRChannelSubGroup(void *item) { return (void *)IOReportChannelGetSubGroup(item); }
-void *MRChannelName(void *item) { return (void *)IOReportChannelGetChannelName(item); }
-void *MRChannelUnit(void *item) { return (void *)IOReportChannelGetUnitLabel(item); }
-long long MRSimpleValue(void *item, int index) { return IOReportSimpleGetIntegerValue(item, index); }
+static inline void *MRChannelGroup(void *item) { return (void *)IOReportChannelGetGroup(item); }
+static inline void *MRChannelSubGroup(void *item) { return (void *)IOReportChannelGetSubGroup(item); }
+static inline void *MRChannelName(void *item) { return (void *)IOReportChannelGetChannelName(item); }
+static inline void *MRChannelUnit(void *item) { return (void *)IOReportChannelGetUnitLabel(item); }
+static inline long long MRSimpleValue(void *item, int index) { return IOReportSimpleGetIntegerValue(item, index); }
 static inline int MRStateCount(void *item) { return IOReportStateGetCount(item); }
-void *MRStateName(void *item, int index) { return (void *)IOReportStateGetNameForIndex(item, index); }
-long long MRStateResidency(void *item, int index) { return IOReportStateGetResidency(item, index); }
+static inline void *MRStateName(void *item, int index) { return (void *)IOReportStateGetNameForIndex(item, index); }
+static inline long long MRStateResidency(void *item, int index) { return IOReportStateGetResidency(item, index); }
 
 // Subscribe to every channel of `group` (subgroup NULL = any subgroup).
 // Returns the subscription handle, or NULL. *outChannels (optional) receives
 // the subscribed channel dictionary (+1 retained; keep alive for sampling,
 // MRRelease when done) — this mirrors macmon's cfio_get_chan/cfio_get_subs.
-void *MRSubscribeGroup(const char *group, const char *subgroup, void **outChannels) {
+static inline void *MRSubscribeGroup(const char *group, const char *subgroup, void **outChannels) {
     if (outChannels) *outChannels = NULL;
     void *all = (void *)IOReportCopyAllChannels(0, 0);
     if (!all) return NULL;
@@ -138,7 +138,7 @@ void *MRSubscribeGroup(const char *group, const char *subgroup, void **outChanne
 }
 
 // Like MRCopyAllChannels but returns the "IOReportChannels" ARRAY (+1).
-void *MRCopyAllChannelsArray(void) {
+static inline void *MRCopyAllChannelsArray(void) {
     void *all = (void *)IOReportCopyAllChannels(0, 0);
     if (!all) return NULL;
     void *arr = (void *)CFDictionaryGetValue((const CFDictionaryRef)all, CFSTR("IOReportChannels"));

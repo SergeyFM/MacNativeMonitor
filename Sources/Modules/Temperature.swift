@@ -14,6 +14,9 @@ struct TempSample {
     var cpuSensors: [TempSensorReading] = []
     var gpuSensors: [TempSensorReading] = []
     var otherSensors: [TempSensorReading] = []
+    /// v0.5: storage (NAND) temperature — captured from the sensors that
+    /// would otherwise be excluded, surfaced as a dedicated SSD reading.
+    var ssdTempC: Double?
 
     var cpuAvg: Double? { avg(cpuSensors) }
     var cpuMax: Double? { cpuSensors.map(\.celsius).max() }
@@ -120,6 +123,17 @@ final class TemperatureSampler {
             Self.rawRelease(event)
             let cfg = store.settings.sensors
             guard value >= cfg.tempMinCelsius, value < cfg.tempMaxCelsius else { continue }
+            // v0.5: storage temperature becomes a dedicated SSD reading
+            // instead of an anonymous "other" sensor — SSD thermals matter
+            // under sustained IO. Checked BEFORE the exclude list so old
+            // settings files that still exclude "NAND" keep working.
+            if result.ssdTempC == nil, Self.matches(name, cfg.ssdTempNamePatterns) {
+                result.ssdTempC = value
+                continue
+            }
+            // v0.5: "PMU tcal" sensors are calibration references (constant
+            // value, not real sensors) — skip instead of inflating "other".
+            if name.hasPrefix("PMU tcal") { continue }
             if Self.matches(name, cfg.tempExcludeNamePatterns) { continue }
             let reading = TempSensorReading(name: name, celsius: value)
             if Self.matches(name, cfg.cpuTempNamePatterns) {

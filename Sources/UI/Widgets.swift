@@ -104,15 +104,15 @@ enum WidgetUI {
     /// unreliable (subviews shrink-wrapped to content and trailing-aligned),
     /// so width is enforced explicitly instead. Horizontal stacks are left
     /// alone — their arranged subviews keep intrinsic sizes / fillEqually.
-    static func forceWidths(in view: NSView) {
+    static func forceWidths(in view: NSView, hInset: CGFloat = 0) {
         if let s = view as? NSStackView, s.orientation == .vertical {
             for arranged in s.arrangedSubviews {
                 arranged.translatesAutoresizingMaskIntoConstraints = false
-                arranged.leadingAnchor.constraint(equalTo: s.leadingAnchor).isActive = true
-                arranged.trailingAnchor.constraint(equalTo: s.trailingAnchor).isActive = true
+                arranged.leadingAnchor.constraint(equalTo: s.leadingAnchor, constant: hInset).isActive = true
+                arranged.trailingAnchor.constraint(equalTo: s.trailingAnchor, constant: -hInset).isActive = true
             }
         }
-        for sub in view.subviews { forceWidths(in: sub) }
+        for sub in view.subviews { forceWidths(in: sub, hInset: hInset) }
     }
 }
 
@@ -141,7 +141,11 @@ final class SystemWidget: MonitorWidget {
     }
 
     func apply(_ s: Sample) {
-        value.stringValue = "\(SystemInfo.chipName) · \(SystemInfo.physicalCores) cores"
+        // v0.5: OS-level thermal pressure (ProcessInfo) next to the static
+        // machine description — complements the raw sensor temperatures.
+        let thermal = ["nominal", "fair", "serious", "critical"]
+        let idx = min(max(Int(s.thermalState), 0), thermal.count - 1)
+        value.stringValue = "\(SystemInfo.chipName) · \(SystemInfo.physicalCores) cores · thermal \(thermal[idx])"
     }
 }
 
@@ -155,11 +159,11 @@ final class CPUWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
-        graph = WidgetUI.graph(box, height: 56, fixedMax: 100)
+        graph = WidgetUI.graph(box, height: 84, fixedMax: 100)
         value = WidgetUI.valueRow(box)
         perCore = PerCoreView()
         perCore.translatesAutoresizingMaskIntoConstraints = false
-        perCore.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        perCore.heightAnchor.constraint(equalToConstant: 51).isActive = true
         box.addArrangedSubview(perCore)
         return card
     }
@@ -187,7 +191,7 @@ final class MemoryWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
-        graph = WidgetUI.graph(box, height: 56, fixedMax: 100)
+        graph = WidgetUI.graph(box, height: 84, fixedMax: 100)
         value = WidgetUI.valueRow(box)
         detail = WidgetUI.smallRow(box)
         return card
@@ -228,8 +232,8 @@ final class GPUWidget: MonitorWidget {
         let (card, box) = WidgetUI.card(title)
         // v0.3: GPU utilization graph (like the CPU one) + memory graph,
         // each on its own row.
-        utilGraph = WidgetUI.graph(box, height: 56, fixedMax: 100)
-        memGraph = WidgetUI.graph(box, height: 56, fixedMax: 100)
+        utilGraph = WidgetUI.graph(box, height: 84, fixedMax: 100)
+        memGraph = WidgetUI.graph(box, height: 84, fixedMax: 100)
         value = WidgetUI.valueRow(box)
         return card
     }
@@ -262,7 +266,7 @@ final class TempWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
-        graph = WidgetUI.graph(box, height: 56)
+        graph = WidgetUI.graph(box, height: 84)
         value = WidgetUI.valueRow(box)
         return card
     }
@@ -306,7 +310,7 @@ final class FanWidget: MonitorWidget {
         let (card, box) = WidgetUI.card(title)
         // v0.3: all fans on ONE graph, each in its own color (FanPalette),
         // independently scaled so slow and fast fans both stay visible.
-        graph = WidgetUI.graph(box, height: 56)
+        graph = WidgetUI.graph(box, height: 84)
         value = WidgetUI.valueRow(box)
         return card
     }
@@ -334,31 +338,46 @@ final class PowerWidget: MonitorWidget {
     var history: History?
     private var graph: GraphView!
     private var value: NSTextField!
+    private var detail: NSTextField!
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
         // v0.3: chip/CPU/GPU rails overlaid on one graph, one color each.
-        graph = WidgetUI.graph(box, height: 56)
+        graph = WidgetUI.graph(box, height: 84)
         value = WidgetUI.valueRow(box)
+        // v0.5: the per-rail breakdown moved to its own dynamic row so the
+        // value row stays short ("Chip X.X W") and always shows a number —
+        // the old combined string was long enough to truncate it away at
+        // narrow window widths.
+        detail = WidgetUI.smallRow(box)
         WidgetUI.smallRow(box, text: "Energy Model rails (IOReport, sudoless)")
         return card
     }
 
     func apply(_ s: Sample) {
         if let p = s.power {
+            // v0.5: short headline number first (chip aggregate, or the sum
+            // of live rails when the aggregate channel is missing).
             if let w = p.chipWatts {
-                var txt = String(format: "Chip %.1f W", w)
-                if let v = p.cpuWatts { txt += String(format: " · CPU %.1f", v) }
-                if let v = p.gpuWatts { txt += String(format: " · GPU %.1f", v) }
-                value.stringValue = txt
+                value.stringValue = String(format: "Chip %.1f W", w)
+            } else {
+                let sum = [p.cpuWatts, p.gpuWatts, p.aneWatts, p.ramWatts,
+                           p.dcsWatts, p.gpuSramWatts].compactMap { $0 }.reduce(0, +)
+                value.stringValue = sum > 0.005 ? String(format: "Chip %.1f W", sum) : "—"
             }
+            // Per-rail breakdown on the dynamic detail row.
             var rails: [String] = []
+            if let v = p.cpuWatts { rails.append(String(format: "CPU %.1f", v)) }
+            if let v = p.gpuWatts { rails.append(String(format: "GPU %.1f", v)) }
             if let v = p.ramWatts, v > 0.005 { rails.append(String(format: "DRAM %.1f", v)) }
             if let v = p.dcsWatts, v > 0.005 { rails.append(String(format: "DCS %.1f", v)) }
             if let v = p.aneWatts, v > 0.005 { rails.append(String(format: "ANE %.1f", v)) }
             if let v = p.gpuSramWatts, v > 0.005 { rails.append(String(format: "GPU SRAM %.1f", v)) }
-            if !rails.isEmpty { value.stringValue += " · " + rails.joined(separator: " · ") }
-            value.stringValue += String(format: "  [%d ch]", p.channelCount)
+            rails.append(String(format: "[%d ch]", p.channelCount))
+            // v0.5: wall/adapter input power (SMC PDTR) — total system draw,
+            // higher than the chip rails because it includes conversion losses.
+            if let w = p.dcInWatts { rails.append(String(format: "Wall %.1f", w)) }
+            detail.stringValue = rails.joined(separator: " · ")
         }
         // Only plot rails that have produced readings (a dead channel does
         // not invent a flat zero line).
@@ -389,12 +408,13 @@ final class DiskWidget: MonitorWidget {
         let (card, box) = WidgetUI.card(title)
         value = WidgetUI.valueRow(box)
         // v0.3: read + write overlaid on one graph (green/orange).
-        graph = WidgetUI.graph(box, height: 48)
+        graph = WidgetUI.graph(box, height: 72)
         io = WidgetUI.smallRow(box)
         return card
     }
 
     func apply(_ s: Sample) {
+        var ioParts: [String] = []
         if let d = s.disk {
             if !d.volumes.isEmpty {
                 value.stringValue = d.volumes.map { v in
@@ -403,9 +423,15 @@ final class DiskWidget: MonitorWidget {
                 }.joined(separator: " · ")
             }
             if let r = d.readRate, let w = d.writeRate {
-                io.stringValue = String(format: "I/O  ↓ read %@ · ↑ write %@", Fmt.rate(r), Fmt.rate(w))
+                ioParts.append(String(format: "I/O  ↓ read %@ · ↑ write %@", Fmt.rate(r), Fmt.rate(w)))
             }
         }
+        // v0.5: SSD (NAND) temperature — stored-thermal state matters under
+        // sustained IO; the temperature sampler captures it separately.
+        if let t = s.temp?.ssdTempC {
+            ioParts.append(String(format: "SSD %.0f °C", t))
+        }
+        io.stringValue = ioParts.joined(separator: "  ·  ")
         graph.setSeries([
             .init(name: "Read", color: .systemGreen, values: history?.diskRead ?? [],
                   format: Fmt.rate, axisFormat: Fmt.compact),
@@ -426,7 +452,7 @@ final class NetworkWidget: MonitorWidget {
         let (card, box) = WidgetUI.card(title)
         // v0.3: rx + tx on ONE graph (blue/orange), one graph per row so
         // bursts line up in time with the other widgets' charts.
-        graph = WidgetUI.graph(box, height: 56)
+        graph = WidgetUI.graph(box, height: 84)
         value = WidgetUI.valueRow(box)
         WidgetUI.smallRow(box, text: "↓ receive · ↑ transmit (physical interfaces)")
         return card
@@ -480,6 +506,40 @@ final class ProcessWidget: MonitorWidget {
     }
 }
 
+// v0.5: memory bandwidth — DRAM read/write traffic from the IOReport
+// "AMC Stats | Perf Counters" DCS byte counters (delta'd per tick). Only
+// exists on Apple Silicon with the group present; elsewhere sample() is nil
+// and the card shows a placeholder instead of a fake flat line.
+final class BandwidthWidget: MonitorWidget {
+    let id = "bandwidth"
+    let title = "Memory Bandwidth"
+    var history: History?
+    private var graph: GraphView!
+    private var value: NSTextField!
+
+    func makeCard() -> NSView {
+        let (card, box) = WidgetUI.card(title)
+        graph = WidgetUI.graph(box, height: 84)
+        value = WidgetUI.valueRow(box)
+        WidgetUI.smallRow(box, text: "DRAM traffic via IOReport AMC counters (sudoless)")
+        return card
+    }
+
+    func apply(_ s: Sample) {
+        if let b = s.bw {
+            value.stringValue = String(format: "Read %.1f GB/s · Write %.1f GB/s", b.readGBs, b.writeGBs)
+        } else {
+            value.stringValue = "no AMC bandwidth counters on this Mac"
+        }
+        let fmt = { String(format: "%.1fG", $0) }
+        let intFmt = { String(format: "%.0f", $0) }
+        graph.setSeries([
+            .init(name: "RD", color: .systemBlue, values: history?.bwReadGB ?? [], format: fmt, axisFormat: intFmt),
+            .init(name: "WR", color: .systemOrange, values: history?.bwWriteGB ?? [], format: fmt, axisFormat: intFmt),
+        ])
+    }
+}
+
 // MARK: - Registry
 
 enum WidgetRegistry {
@@ -492,6 +552,7 @@ enum WidgetRegistry {
         case "temps": return TempWidget()
         case "fans": return FanWidget()
         case "power": return PowerWidget()
+        case "bandwidth": return BandwidthWidget()
         case "disks": return DiskWidget()
         case "network": return NetworkWidget()
         case "processes": return ProcessWidget()

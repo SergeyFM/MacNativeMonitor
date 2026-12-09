@@ -23,6 +23,9 @@ struct PowerSample {
     var dcsWatts: Double?
     var gpuSramWatts: Double?
     var channelCount: Int = 0
+    /// v0.5: wall/adapter input power (SMC PDTR) — total system draw
+    /// including conversion losses. nil when the key is unreadable.
+    var dcInWatts: Double?
 }
 
 final class PowerSampler {
@@ -116,6 +119,14 @@ final class PowerSampler {
         let total = (rs.cpuWatts ?? 0) + (rs.gpuWatts ?? 0) + (rs.aneWatts ?? 0) +
                     (rs.ramWatts ?? 0) + (rs.dcsWatts ?? 0) + (rs.gpuSramWatts ?? 0)
         if hasCPU || hasGPU { rs.chipWatts = total }
+        // v0.5: wall/adapter input power via SMC (PDTR on Apple Silicon —
+        // macmon's get_smc_power recipe). Not an Energy Model rail: it is
+        // the total system draw including conversion losses. A bare >0.5 W
+        // floor hides degenerate zero reads instead of showing "Wall 0.0 W".
+        if let smc = SMCReader(), let w = smc.readFlt(cfg.powerWallSMCKey),
+           w.isFinite, w > 0.5 {
+            rs.dcInWatts = w
+        }
         return rs
     }
 

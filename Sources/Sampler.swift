@@ -8,10 +8,14 @@ struct Sample {
     var temp: TempSample?
     var fans: [FanSample]?
     var power: PowerSample?
+    var bw: BandwidthSample?
     var gpu: GpuSample?
     var net: NetSample?
     var disk: DiskSample?
     var procs: ProcSample?
+    /// v0.5: OS-level thermal pressure (ProcessInfo.ThermalState):
+    /// 0 = nominal, 1 = fair, 2 = serious, 3 = critical.
+    var thermalState: Int32 = 0
 }
 
 // Rolling history for the graphs. Capacity is derived live from the
@@ -41,6 +45,9 @@ final class History {
     var netTx: [Double] = []
     var diskRead: [Double] = []
     var diskWrite: [Double] = []
+    /// v0.5: DRAM read/write bandwidth (GB/s) per tick.
+    var bwReadGB: [Double] = []
+    var bwWriteGB: [Double] = []
     var tempCPU: [Double] = []
     var tempGPU: [Double] = []
     /// Per-fan-index RPM history (v0.3): one ring buffer per fan, so the
@@ -62,6 +69,8 @@ final class History {
         push(&chipWatts, s.power?.chipWatts)
         push(&cpuWatts, s.power?.cpuWatts)
         push(&gpuWatts, s.power?.gpuWatts)
+        push(&bwReadGB, s.bw?.readGBs)
+        push(&bwWriteGB, s.bw?.writeGBs)
         push(&netRx, s.net?.rxBytesPerSec)
         push(&netTx, s.net?.txBytesPerSec)
         push(&diskRead, s.disk?.readRate)
@@ -90,6 +99,7 @@ final class Sampler {
     private let temp: TemperatureSampler
     private let fans: FanSampler
     private let power: PowerSampler
+    private let bw = BandwidthSampler()
     private let gpu: GpuSampler
     private let net = NetworkSampler()
     private let disk = DiskSampler()
@@ -114,9 +124,11 @@ final class Sampler {
         s.temp = temp.sample()
         s.fans = fans.sample()
         s.power = power.sample()
+        s.bw = bw.sample()
         s.gpu = gpu.sample()
         s.net = net.sample()
         s.disk = disk.sample()
+        s.thermalState = Int32(ProcessInfo.processInfo.thermalState.rawValue)
         // v0.4: the process list republishes on its own 5 s cadence with
         // 10 s averages; `procsForce` bypasses the cadence (selftest).
         s.procs = procs.sample(force: procsForce)
@@ -167,6 +179,7 @@ enum SelfTest {
             "memGB": Double(SystemInfo.totalMemory) / 1e9,
             "os": SystemInfo.osVersion,
             "bootEpoch": SystemInfo.bootSeconds,
+            "thermalState": Int(s.thermalState),
         ]
         if let c = s.cpu {
             out["cpu"] = ["totalPct": c.totalPct, "coreCount": c.coreCount, "corePct": c.corePct]
@@ -185,6 +198,7 @@ enum SelfTest {
                 "cpuAvg": t.cpuAvg.map({ $0 as Any }) ?? NSNull(), "cpuMax": t.cpuMax.map({ $0 as Any }) ?? NSNull(), "cpuCount": t.cpuSensors.count,
                 "gpuAvg": t.gpuAvg.map({ $0 as Any }) ?? NSNull(), "gpuMax": t.gpuMax.map({ $0 as Any }) ?? NSNull(), "gpuCount": t.gpuSensors.count,
                 "otherCount": t.otherSensors.count,
+                "ssdTempC": t.ssdTempC.map({ $0 as Any }) ?? NSNull(),
                 "sensors": all.map { ["name": $0.name, "celsius": $0.celsius] },
             ]
         }
@@ -196,7 +210,11 @@ enum SelfTest {
                 "chipW": p.chipWatts.map({ $0 as Any }) ?? NSNull(), "cpuW": p.cpuWatts.map({ $0 as Any }) ?? NSNull(), "gpuW": p.gpuWatts.map({ $0 as Any }) ?? NSNull(),
                 "aneW": p.aneWatts.map({ $0 as Any }) ?? NSNull(), "ramW": p.ramWatts.map({ $0 as Any }) ?? NSNull(), "dcsW": p.dcsWatts.map({ $0 as Any }) ?? NSNull(),
                 "gpuSramW": p.gpuSramWatts.map({ $0 as Any }) ?? NSNull(), "channels": p.channelCount,
+                "dcInW": p.dcInWatts.map({ $0 as Any }) ?? NSNull(),
             ]
+        }
+        if let b = s.bw {
+            out["bandwidth"] = ["readGBs": b.readGBs, "writeGBs": b.writeGBs, "channels": b.channelCount]
         }
         if let g = s.gpu {
             out["gpu"] = ["allocGB": Double(g.allocBytes) / 1e9, "inUseGB": Double(g.inUseBytes) / 1e9,

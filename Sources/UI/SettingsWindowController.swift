@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // full sensor model (SMC keys, IOHID temp patterns, IOReport rail names,
 // AGX memory keys) — everything needed to point the app at another Mac.
 // Export/import moves the whole configuration as one JSON file.
-final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
     private let store: SettingsStore
     private var appearanceControl: NSSegmentedControl!
     private var intervalField: NSTextField!
@@ -18,9 +18,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var listFields: [String: NSTextField] = [:]
     private var doubleFields: [String: NSTextField] = [:]
     private var settingsWindowObserver: Any?
-    /// v0.4: unsaved-changes tracking — snapshot of the saved settings so
-    /// the close prompt knows whether anything differs.
-    private var lastSavedJSON = ""
+    /// v0.5: unsaved-changes tracking — the last PERSISTED settings snapshot,
+    /// so the close prompt knows whether anything differs from what is on disk.
+    private var lastSaved: MonitorSettings?
     private var allowClose = false
 
     init(store: SettingsStore = .shared) {
@@ -48,7 +48,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         content.orientation = .vertical
         content.alignment = .width
         content.spacing = 10
-        content.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
+        // v0.5: top/bottom padding only. The left/right margins come from
+        // forceWidths(hInset:) below — edgeInsets' left/right would be
+        // bypassed by those explicit edge pins anyway.
+        content.edgeInsets = NSEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
         content.translatesAutoresizingMaskIntoConstraints = false
 
         // --- General ---
@@ -116,13 +119,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             let spacer = NSView()
             spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
             spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let mb = NSButton(checkboxWithTitle: "Status bar", target: self,
-                              action: #selector(menuBarCheckChanged(_:)))
-            mb.identifier = NSUserInterfaceItemIdentifier("menubar-" + entry.id)
-            menuBarChecks[entry.id] = mb
             row.addArrangedSubview(check)
             row.addArrangedSubview(spacer)
-            row.addArrangedSubview(mb)
+            // v0.5: only widgets that can actually be represented in the menu
+            // bar get a "Status bar" checkbox (the System summary and the
+            // Processes list cannot — no checkbox for them at all).
+            if WidgetCatalog.isMenuBarCapable(entry.id) {
+                let mb = NSButton(checkboxWithTitle: "Status bar", target: self,
+                                  action: #selector(menuBarCheckChanged(_:)))
+                mb.identifier = NSUserInterfaceItemIdentifier("menubar-" + entry.id)
+                menuBarChecks[entry.id] = mb
+                row.addArrangedSubview(mb)
+            }
             content.addArrangedSubview(row)
         }
 
@@ -139,6 +147,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         addListRow(content, "CPU temp patterns:", \.cpuTempNamePatterns, hint: "* = substring")
         addListRow(content, "GPU temp patterns:", \.gpuTempNamePatterns)
         addListRow(content, "Temp exclude:", \.tempExcludeNamePatterns)
+        addListRow(content, "SSD temp patterns:", \.ssdTempNamePatterns, hint: "NAND")
         let rangeRow = NSStackView()
         rangeRow.orientation = .horizontal
         rangeRow.spacing = 8
@@ -146,9 +155,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         rangeLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
         let minF = NSTextField(string: "0")
         minF.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        minF.delegate = self   // v0.5: commit on Enter / focus loss
         doubleFields[String(describing: \SensorConfig.tempMinCelsius)] = minF
         let maxF = NSTextField(string: "110")
         maxF.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        maxF.delegate = self
         doubleFields[String(describing: \SensorConfig.tempMaxCelsius)] = maxF
         rangeRow.addArrangedSubview(rangeLabel)
         rangeRow.addArrangedSubview(minF)
@@ -162,6 +173,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         addStringRow(content, "DRAM prefix:", \.powerRAMPrefix)
         addStringRow(content, "DCS prefix:", \.powerDCSPrefix)
         addStringRow(content, "GPU SRAM prefix:", \.powerGPUSRAMPrefix)
+        addStringRow(content, "Wall power SMC key:", \.powerWallSMCKey, hint: "PDTR")
         addStringRow(content, "GPU mem alloc key:", \.gpuMemAllocKey)
         addStringRow(content, "GPU mem in-use key:", \.gpuMemInUseKey)
         addOptionalStringRow(content, "GPU utilization key:", "gpuUtilKey",
@@ -196,8 +208,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         content.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
         window.contentView = scroll
         // Stretch rows to full width so the "Status bar" column right-aligns
-        // (the spacer in each widget row absorbs the extra width).
-        WidgetUI.forceWidths(in: content)
+        // (the spacer in each widget row absorbs the extra width). The 20pt
+        // inset keeps content clear of the window edge (v0.5).
+        WidgetUI.forceWidths(in: content, hInset: 20)
     }
 
     private func groupLabel(_ text: String) -> NSTextField {
@@ -232,6 +245,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         l.widthAnchor.constraint(equalToConstant: 170).isActive = true
         let f = NSTextField(string: "")
         f.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        f.delegate = self   // v0.5: sensor edits commit on Enter / focus loss
         stringFields[String(describing: kp)] = f
         row.addArrangedSubview(l)
         row.addArrangedSubview(f)
@@ -248,6 +262,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         l.widthAnchor.constraint(equalToConstant: 170).isActive = true
         let f = NSTextField(string: "")
         f.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        f.delegate = self   // v0.5: sensor edits commit on Enter / focus loss
         listFields[String(describing: kp)] = f
         row.addArrangedSubview(l)
         row.addArrangedSubview(f)
@@ -266,6 +281,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         l.widthAnchor.constraint(equalToConstant: 170).isActive = true
         let f = NSTextField(string: "")
         f.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        f.delegate = self   // v0.5: sensor edits commit on Enter / focus loss
         stringFields[key] = f
         row.addArrangedSubview(l)
         row.addArrangedSubview(f)
@@ -346,16 +362,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func collect(into s: inout MonitorSettings) -> Bool {
+        // v0.5: appearance is part of the draft — it applies immediately but
+        // persists with Save, so it must be part of collect/compare.
+        let segIdx = max(0, min(2, appearanceControl.selectedSegment))
+        s.appearance = ["system", "dark", "light"][segIdx]
         guard let interval = Double(intervalField.stringValue.replacingOccurrences(of: ",", with: ".")),
               interval > 0 else { return false }
         s.refreshInterval = interval
         let tfIdx = max(0, min(timeframeControl.indexOfSelectedItem,
                                MonitorSettings.timeframeOptions.count - 1))
         s.graphWindowSeconds = MonitorSettings.timeframeOptions[tfIdx].seconds
+        // v0.5: widgets without a "Status bar" checkbox (System, Processes)
+        // keep their existing menuBar flag instead of silently clearing it.
+        let prevMenuBar = Dictionary(uniqueKeysWithValues: s.widgets.map { ($0.id, $0.menuBar) })
         s.widgets = WidgetCatalog.all.map { entry in
             WidgetConfig(id: entry.id, title: entry.title,
                          visible: widgetChecks[entry.id]?.state == .on,
-                         menuBar: menuBarChecks[entry.id]?.state == .on)
+                         menuBar: WidgetCatalog.isMenuBarCapable(entry.id)
+                             ? (menuBarChecks[entry.id]?.state == .on)
+                             : (prevMenuBar[entry.id] ?? false))
         }
         for (k, f) in stringFields {
             switch k {
@@ -406,13 +431,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc private func appearanceChanged(_ sender: NSSegmentedControl) {
         let mode = ["system", "dark", "light"][sender.selectedSegment]
         AppearanceMode(rawValue: mode).apply()
-        store.update({ $0.appearance = mode })  // saved immediately, per spec
-        markClean()
+        // v0.5: immediate effect on the live settings; persists with Save.
+        store.apply({ $0.appearance = mode })
     }
 
     @objc private func saveAndApply() {
-        let old = store.settings
-        var s = old
+        // v0.5: start from the LIVE settings (they carry every immediate edit
+        // plus the current window size) and let the form overwrite its fields.
+        // No change flags: every control already applied AND notified — Save
+        // only persists.
+        var s = store.settings
         guard collect(into: &s) else {
             let a = NSAlert(error: NSError(domain: "Settings", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "Invalid refresh interval or temperature range."]))
@@ -420,9 +448,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         s.sanitize()
-        let widgetsChanged = s.widgets != old.widgets
-        let intervalChanged = s.refreshInterval != old.refreshInterval
-        store.update({ $0 = s }, widgetsChanged: widgetsChanged, intervalChanged: intervalChanged)
+        store.update({ $0 = s })
         markClean()
         close()
     }
@@ -495,22 +521,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         if abs(v - store.settings.refreshInterval) > 0.0001 {
-            store.update({ $0.refreshInterval = v }, intervalChanged: true)
+            // v0.5: immediate effect on the scheduler; persists with Save.
+            store.apply({ $0.refreshInterval = v }, intervalChanged: true)
             flash(status: "Interval \(String(format: "%g", v)) s")
         }
-        markClean()
     }
 
     /// v0.4: widget visibility applies the moment it is toggled.
     @objc private func widgetCheckChanged(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
         let on = sender.state == .on
-        store.update({
+        // v0.5: immediate effect; persists with Save.
+        store.apply({
             if let i = $0.widgets.firstIndex(where: { $0.id == id }) {
                 $0.widgets[i].visible = on
             }
         }, widgetsChanged: true)
-        markClean()
     }
 
     /// v0.4: the menu-bar checkbox applies the moment it is flipped — the
@@ -520,12 +546,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         guard raw.hasPrefix("menubar-") else { return }
         let id = String(raw.dropFirst("menubar-".count))
         let on = sender.state == .on
-        store.update({
+        // v0.5: immediate effect; persists with Save.
+        store.apply({
             if let i = $0.widgets.firstIndex(where: { $0.id == id }) {
                 $0.widgets[i].menuBar = on
             }
         }, menuBarChanged: true)
-        markClean()
     }
 
     /// v0.4: the timeframe dropdown applies at once — every graph reads it.
@@ -534,32 +560,43 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         guard idx >= 0, idx < MonitorSettings.timeframeOptions.count else { return }
         let opt = MonitorSettings.timeframeOptions[idx]
         if opt.seconds != store.settings.graphWindowSeconds {
-            store.update({ $0.graphWindowSeconds = opt.seconds })
+            // v0.5: immediate effect (every graph reads it live); Save persists.
+            store.apply({ $0.graphWindowSeconds = opt.seconds })
             flash(status: "Timeframe \(opt.label)")
         }
-        markClean()
     }
 
-    // MARK: v0.4 unsaved-changes tracking
-
-    /// Snapshot of the saved settings, used to detect unsaved edits before
-    /// closing the window.
-    private func snapshotJSON(_ s: MonitorSettings) -> String {
-        let e = JSONEncoder()
-        e.outputFormatting = [.sortedKeys]
-        return (try? String(data: e.encode(s), encoding: .utf8)) ?? ""
-    }
+    // MARK: v0.5 unsaved-changes tracking (draft layer)
 
     private func markClean() {
-        lastSavedJSON = snapshotJSON(store.settings)
+        lastSaved = store.savedSettings
     }
 
-    /// True when any form control differs from the saved settings.
+    /// True when any form control differs from the last PERSISTED settings.
+    /// The window size is excluded: resizing the main window while the
+    /// settings are open must not make the settings dirty.
     private func hasUnsavedChanges() -> Bool {
-        guard !lastSavedJSON.isEmpty else { return false }
+        guard let saved = lastSaved else { return false }
         var s = store.settings
         guard collect(into: &s) else { return true }   // invalid input counts as changed
-        return snapshotJSON(s) != lastSavedJSON
+        var a = s, b = saved
+        a.windowWidth = 0; a.windowHeight = 0
+        b.windowWidth = 0; b.windowHeight = 0
+        return a != b
+    }
+
+    /// v0.5: ANY text field committing (Enter or focus loss) pushes the whole
+    /// form into the LIVE settings immediately — sensor keys, patterns and
+    /// ranges take effect on the next sampler tick without pressing Save.
+    /// Persistence still belongs to the Save button.
+    func controlTextDidEndEditing(_ obj: Notification) {
+        commitFormToLive()
+    }
+
+    private func commitFormToLive() {
+        var s = store.settings
+        guard collect(into: &s) else { return }   // invalid mid-edit state: keep live as-is
+        store.apply({ $0 = s })
     }
 
     /// v0.4: ask before closing when there are unsaved changes.
@@ -579,6 +616,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             case .alertFirstButtonReturn:
                 self.saveAndApply()          // persists, then closes
             case .alertSecondButtonReturn:
+                // v0.5: Discard reverts the LIVE settings to the persisted
+                // snapshot too — the running app and the file agree again.
+                self.store.discard()
+                self.loadValues()
+                self.markClean()
                 self.allowClose = true
                 self.window?.close()
             default:

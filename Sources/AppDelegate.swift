@@ -182,7 +182,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             button.title = " …"
-            button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .regular)
+            // v0.5: fully monospaced font — every character (including the
+            // padding spaces) has the same width, so fixed character counts
+            // per status part keep the menu-bar item a constant length.
+            button.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .regular)
         }
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Show / Hide Window", action: #selector(toggleWindow), keyEquivalent: ""))
@@ -201,31 +204,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
     /// v0.3: the status line is assembled from the per-widget "Status bar"
     /// checkboxes (Settings → Widgets). Defaults keep the v0.2 readout
     /// (CPU / memory / temp / power); GPU, network, fans and disks are opt-in.
+    ///
+    /// v0.5 fixed-width fields: every part has a CONSTANT character count
+    /// (space-padded via rpad, monospaced font), so the menu-bar item keeps
+    /// the same total length while values change — only toggling which
+    /// widgets are enabled changes the length. Fans now show ALL fans with
+    /// full RPM numbers (no K-suffix), each in a 4-char field.
+    private func rpad(_ s: String, _ w: Int) -> String {
+        s.count >= w ? s : String(repeating: " ", count: w - s.count) + s
+    }
+
     private func updateStatusTitle(_ s: Sample) {
         guard let button = statusItem?.button else { return }
         let widgets = SettingsStore.shared.settings.widgets
         func on(_ id: String) -> Bool { widgets.first(where: { $0.id == id })?.menuBar ?? false }
         var parts: [String] = []
-        if on("cpu"), let c = s.cpu { parts.append(String(format: "⚡%d%%", Int(c.totalPct.rounded()))) }
-        if on("memory"), let m = s.mem { parts.append(String(format: "▦%.0fG", Double(m.usedBytes) / 1e9)) }
+        if on("cpu"), let c = s.cpu { parts.append("⚡" + String(format: "%3d%%", Int(c.totalPct.rounded()))) }
+        if on("memory"), let m = s.mem { parts.append("▦" + String(format: "%4.0fG", Double(m.usedBytes) / 1e9)) }
         if on("gpu"), let g = s.gpu {
             if let u = g.utilPct {
-                parts.append(String(format: "🎮%d%%", Int(u.rounded())))
+                parts.append("🎮" + String(format: "%3d%%", Int(u.rounded())))
             } else {
-                parts.append(String(format: "🎮%.0fG", Double(g.inUseBytes) / 1e9))
+                parts.append("🎮" + String(format: "%3.0fG", Double(g.inUseBytes) / 1e9))
             }
         }
-        if on("temps"), let t = s.temp, let v = t.cpuMax ?? t.gpuMax { parts.append(String(format: "🌡%d°", Int(v.rounded()))) }
-        if on("power"), let p = s.power, let w = p.chipWatts { parts.append(String(format: "%.0fW", w)) }
+        if on("temps"), let t = s.temp, let v = t.cpuMax ?? t.gpuMax { parts.append("🌡" + String(format: "%3d°", Int(v.rounded()))) }
+        if on("power"), let p = s.power, let w = p.chipWatts { parts.append(String(format: "%3.0fW", w)) }
+        if on("bandwidth"), let b = s.bw {
+            parts.append("⇅" + String(format: "%6.1fG", b.readGBs + b.writeGBs))
+        }
         if on("network"), let n = s.net {
-            parts.append("↓\(Fmt.compact(n.rxBytesPerSec)) ↑\(Fmt.compact(n.txBytesPerSec))")
+            parts.append("↓" + rpad(Fmt.compact(n.rxBytesPerSec), 5) + " ↑" + rpad(Fmt.compact(n.txBytesPerSec), 5))
         }
         if on("fans"), let f = s.fans, !f.isEmpty {
-            let maxRpm = f.map(\.currentRPM).max() ?? 0
-            parts.append("🌀\(Fmt.compact(maxRpm))")
+            parts.append("🌀" + f.map { rpad(String(format: "%.0f", $0.currentRPM), 4) }.joined(separator: " "))
         }
         if on("disks"), let d = s.disk, let r = d.readRate, let w = d.writeRate {
-            parts.append("💾\(Fmt.compact(r))↓\(Fmt.compact(w))↑")
+            parts.append("💾" + rpad(Fmt.compact(r), 5) + "↓" + rpad(Fmt.compact(w), 5) + "↑")
         }
         button.title = parts.isEmpty ? "—" : parts.joined(separator: " ")
     }

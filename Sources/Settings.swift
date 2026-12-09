@@ -24,7 +24,13 @@ struct SensorConfig: Codable, Equatable {
     // Entries are matched as prefixes; a leading "*" switches to contains.
     var cpuTempNamePatterns = ["PMU tdie", "PMU tdev", "pACC MTR Temp", "eACC MTR Temp", "*CPU*"]
     var gpuTempNamePatterns = ["GPU MTR Temp Sensor", "*GPU*", "PMU2 tdie", "PMU2 tdev"]
-    var tempExcludeNamePatterns = ["NAND"]   // skip entirely (storage, not silicon)
+    /// Names skipped entirely. (v0.5: "NAND" moved out to ssdTempNamePatterns —
+    /// storage temperature now has a dedicated indicator; the exclude list is
+    /// for sensors that should appear nowhere.)
+    var tempExcludeNamePatterns: [String] = []
+    /// v0.5: captured as the SSD temperature reading (shown on the Disks
+    /// card) instead of an anonymous "other" sensor.
+    var ssdTempNamePatterns = ["NAND"]
     var tempMinCelsius = 0.0
     var tempMaxCelsius = 110.0
 
@@ -36,6 +42,9 @@ struct SensorConfig: Codable, Equatable {
     var powerRAMPrefix = "DRAM"
     var powerDCSPrefix = "DCS"
     var powerGPUSRAMPrefix = "GPU SRAM"
+    /// v0.5: SMC key for wall/adapter input power (flt). PDTR is the standard
+    /// Apple-Silicon power-in key (macmon/exelban); PSTR is a mirror of it.
+    var powerWallSMCKey = "PDTR"
 
     // AGXAccelerator "PerformanceStatistics" keys.
     var gpuMemAllocKey = "Alloc system memory"
@@ -43,6 +52,52 @@ struct SensorConfig: Codable, Equatable {
     /// GPU busy percentage key (v0.3). Optional so v0.2 settings files
     /// (which lack the key) decode cleanly; nil means "use the default".
     var gpuUtilKey: String? = "Device Utilization %"
+
+    enum CodingKeys: String, CodingKey {
+        case fanCountKey, fanSpeedKeyFormat, fanMinKeyFormat, fanMaxKeyFormat, fanValueTypes
+        case cpuTempNamePatterns, gpuTempNamePatterns, tempExcludeNamePatterns
+        case ssdTempNamePatterns, tempMinCelsius, tempMaxCelsius
+        case powerGPUChannelName, powerCPUSuffix, powerCPUClusterPrefixes
+        case powerANEPrefix, powerRAMPrefix, powerDCSPrefix, powerGPUSRAMPrefix
+        case powerWallSMCKey
+        case gpuMemAllocKey, gpuMemInUseKey, gpuUtilKey
+    }
+
+    // Explicit no-arg init: the custom Codable init(from:) below suppresses
+    // the synthesized memberwise one (same pattern as MonitorSettings).
+    init() {}
+
+    /// Tolerant decode: settings files written by older app versions lack
+    /// keys added since (gpuUtilKey in v0.3, ssdTempNamePatterns /
+    /// powerWallSMCKey in v0.5). A missing key falls back to the current
+    /// default instead of failing the whole file — synthesized Codable
+    /// decoding would throw keyNotFound even for properties with defaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = SensorConfig()   // current defaults; never duplicates literals
+        fanCountKey = try c.decodeIfPresent(String.self, forKey: .fanCountKey) ?? d.fanCountKey
+        fanSpeedKeyFormat = try c.decodeIfPresent(String.self, forKey: .fanSpeedKeyFormat) ?? d.fanSpeedKeyFormat
+        fanMinKeyFormat = try c.decodeIfPresent(String.self, forKey: .fanMinKeyFormat) ?? d.fanMinKeyFormat
+        fanMaxKeyFormat = try c.decodeIfPresent(String.self, forKey: .fanMaxKeyFormat) ?? d.fanMaxKeyFormat
+        fanValueTypes = try c.decodeIfPresent([String].self, forKey: .fanValueTypes) ?? d.fanValueTypes
+        cpuTempNamePatterns = try c.decodeIfPresent([String].self, forKey: .cpuTempNamePatterns) ?? d.cpuTempNamePatterns
+        gpuTempNamePatterns = try c.decodeIfPresent([String].self, forKey: .gpuTempNamePatterns) ?? d.gpuTempNamePatterns
+        tempExcludeNamePatterns = try c.decodeIfPresent([String].self, forKey: .tempExcludeNamePatterns) ?? d.tempExcludeNamePatterns
+        ssdTempNamePatterns = try c.decodeIfPresent([String].self, forKey: .ssdTempNamePatterns) ?? d.ssdTempNamePatterns
+        tempMinCelsius = try c.decodeIfPresent(Double.self, forKey: .tempMinCelsius) ?? d.tempMinCelsius
+        tempMaxCelsius = try c.decodeIfPresent(Double.self, forKey: .tempMaxCelsius) ?? d.tempMaxCelsius
+        powerGPUChannelName = try c.decodeIfPresent(String.self, forKey: .powerGPUChannelName) ?? d.powerGPUChannelName
+        powerCPUSuffix = try c.decodeIfPresent(String.self, forKey: .powerCPUSuffix) ?? d.powerCPUSuffix
+        powerCPUClusterPrefixes = try c.decodeIfPresent([String].self, forKey: .powerCPUClusterPrefixes) ?? d.powerCPUClusterPrefixes
+        powerANEPrefix = try c.decodeIfPresent(String.self, forKey: .powerANEPrefix) ?? d.powerANEPrefix
+        powerRAMPrefix = try c.decodeIfPresent(String.self, forKey: .powerRAMPrefix) ?? d.powerRAMPrefix
+        powerDCSPrefix = try c.decodeIfPresent(String.self, forKey: .powerDCSPrefix) ?? d.powerDCSPrefix
+        powerGPUSRAMPrefix = try c.decodeIfPresent(String.self, forKey: .powerGPUSRAMPrefix) ?? d.powerGPUSRAMPrefix
+        powerWallSMCKey = try c.decodeIfPresent(String.self, forKey: .powerWallSMCKey) ?? d.powerWallSMCKey
+        gpuMemAllocKey = try c.decodeIfPresent(String.self, forKey: .gpuMemAllocKey) ?? d.gpuMemAllocKey
+        gpuMemInUseKey = try c.decodeIfPresent(String.self, forKey: .gpuMemInUseKey) ?? d.gpuMemInUseKey
+        gpuUtilKey = try c.decodeIfPresent(String.self, forKey: .gpuUtilKey)   // nil → consumer default
+    }
 }
 
 // MARK: - Widgets
@@ -78,18 +133,26 @@ enum WidgetCatalog {
     /// Canonical widget order/ids. Settings reference these; unknown ids in
     /// an imported file are ignored, missing ones are appended by the store.
     /// `menuBarDefault` is the initial value of the status-line checkbox.
-    static let all: [(id: String, title: String, menuBarDefault: Bool)] = [
-        ("system", "System", false),
-        ("cpu", "CPU", true),
-        ("memory", "Memory", true),
-        ("gpu", "GPU", false),
-        ("temps", "Temperatures", true),
-        ("fans", "Fans", false),
-        ("power", "Power", true),
-        ("disks", "Disks", false),
-        ("network", "Network", false),
-        ("processes", "Processes", false),
+    /// `menuBarCapable` is false for widgets that cannot be represented in
+    /// the menu bar at all (the System summary, the Processes list) — the
+    /// Settings form hides their "Status bar" checkbox entirely (v0.5).
+    static let all: [(id: String, title: String, menuBarDefault: Bool, menuBarCapable: Bool)] = [
+        ("system", "System", false, false),
+        ("cpu", "CPU", true, true),
+        ("memory", "Memory", true, true),
+        ("gpu", "GPU", false, true),
+        ("temps", "Temperatures", true, true),
+        ("fans", "Fans", false, true),
+        ("power", "Power", true, true),
+        ("bandwidth", "Memory Bandwidth", false, true),
+        ("disks", "Disks", false, true),
+        ("network", "Network", false, true),
+        ("processes", "Processes", false, false),
     ]
+
+    static func isMenuBarCapable(_ id: String) -> Bool {
+        all.first(where: { $0.id == id })?.menuBarCapable ?? false
+    }
 
     static func defaultWidgets() -> [WidgetConfig] {
         all.map { WidgetConfig(id: $0.id, title: $0.title, visible: true, menuBar: $0.menuBarDefault) }
@@ -107,7 +170,7 @@ enum WidgetCatalog {
 // MARK: - Settings document
 
 struct MonitorSettings: Codable, Equatable {
-    static let currentSchemaVersion = 3
+    static let currentSchemaVersion = 4
 
     var schemaVersion = MonitorSettings.currentSchemaVersion
     /// "system" | "dark" | "light"
@@ -211,10 +274,22 @@ final class SettingsStore {
 
     private let lock = NSLock()
     private var _settings = MonitorSettings.defaultSettings
+    /// v0.5: the last PERSISTED snapshot. The live settings carry unsaved
+    /// edits — every Settings form control applies to the live copy
+    /// immediately (graphs/samplers follow on the next tick), but nothing
+    /// touches disk until the Save button moves `update`/`commit` forward.
+    /// `savedSettings` lets the form tell "changed but unsaved" from clean.
+    private var _saved = MonitorSettings.defaultSettings
 
     var settings: MonitorSettings {
         lock.lock(); defer { lock.unlock() }
         return _settings
+    }
+
+    /// The last state that was written to (or loaded from) disk.
+    var savedSettings: MonitorSettings {
+        lock.lock(); defer { lock.unlock() }
+        return _saved
     }
 
     init(fileURL: URL? = nil) {
@@ -235,15 +310,21 @@ final class SettingsStore {
         if let decoded = try? JSONDecoder().decode(MonitorSettings.self, from: data) {
             var s = decoded
             s.sanitize()
-            lock.lock(); _settings = s; lock.unlock()
+            lock.lock(); _settings = s; _saved = s; lock.unlock()
         }
         // Corrupt/unknown file: keep defaults, do not overwrite until saved.
     }
 
-    @discardableResult
-    func save(postNotification: Bool = true, widgetsChanged: Bool = false,
-              intervalChanged: Bool = false, menuBarChanged: Bool = false) -> Bool {
-        let snapshot = settings
+    private func postChange(widgetsChanged: Bool, intervalChanged: Bool, menuBarChanged: Bool) {
+        var info: [String: Any] = [:]
+        if widgetsChanged { info["widgets"] = true }
+        if intervalChanged { info["interval"] = true }
+        if menuBarChanged { info["menuBar"] = true }
+        NotificationCenter.default.post(name: .settingsDidChange, object: self,
+                                        userInfo: info.isEmpty ? nil : info)
+    }
+
+    private func writeSnapshot(_ snapshot: MonitorSettings) -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(snapshot) else { return false }
@@ -251,40 +332,80 @@ final class SettingsStore {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         do {
             try data.write(to: fileURL, options: .atomic)
+            return true
         } catch {
             return false
         }
+    }
+
+    @discardableResult
+    func save(postNotification: Bool = true, widgetsChanged: Bool = false,
+              intervalChanged: Bool = false, menuBarChanged: Bool = false) -> Bool {
+        let snapshot = settings
+        guard writeSnapshot(snapshot) else { return false }
         if postNotification {
-            var info: [String: Any] = [:]
-            if widgetsChanged { info["widgets"] = true }
-            if intervalChanged { info["interval"] = true }
-            if menuBarChanged { info["menuBar"] = true }
-            NotificationCenter.default.post(name: .settingsDidChange, object: self, userInfo: info.isEmpty ? nil : info)
+            postChange(widgetsChanged: widgetsChanged, intervalChanged: intervalChanged,
+                       menuBarChanged: menuBarChanged)
         }
         return true
     }
 
-    /// Mutate under lock, then save + notify.
+    /// v0.5: immediate-effect edit — mutate the LIVE settings and notify
+    /// observers (the UI/sampler follow at once), but write NOTHING to disk.
+    /// Persistence stays with the Save button (`update`). Used by every
+    /// Settings form control.
+    func apply(_ mutate: (inout MonitorSettings) -> Void,
+               widgetsChanged: Bool = false, intervalChanged: Bool = false,
+               menuBarChanged: Bool = false) {
+        lock.lock()
+        mutate(&_settings)
+        _settings.sanitize()
+        lock.unlock()
+        postChange(widgetsChanged: widgetsChanged, intervalChanged: intervalChanged,
+                   menuBarChanged: menuBarChanged)
+    }
+
+    /// Mutate under lock, then persist + notify. Explicit persist-now actions
+    /// (Save, Import, Reset, appearance toolbar): the saved baseline moves
+    /// with the live settings.
     func update(_ mutate: (inout MonitorSettings) -> Void,
                 widgetsChanged: Bool = false, intervalChanged: Bool = false,
                 menuBarChanged: Bool = false) {
         lock.lock()
         mutate(&_settings)
         _settings.sanitize()
+        _saved = _settings
+        let snapshot = _settings
         lock.unlock()
-        save(postNotification: true, widgetsChanged: widgetsChanged,
-             intervalChanged: intervalChanged, menuBarChanged: menuBarChanged)
+        if writeSnapshot(snapshot) {
+            postChange(widgetsChanged: widgetsChanged, intervalChanged: intervalChanged,
+                       menuBarChanged: menuBarChanged)
+        }
+    }
+
+    /// v0.5: throw away unsaved edits — restore the live settings to the last
+    /// persisted snapshot and notify (full rebuild), so after "Discard" on
+    /// close the running app and the file agree again.
+    func discard() {
+        lock.lock()
+        _settings = _saved
+        lock.unlock()
+        postChange(widgetsChanged: true, intervalChanged: true, menuBarChanged: true)
     }
 
     /// Persist the main window's content size (v0.3). Called debounced from
     /// the window's resize delegate; no notification is posted — the window
-    /// itself is the only reader.
+    /// itself is the only reader. v0.5: writes the SAVED baseline (with the
+    /// new size) so an open settings draft is never leaked to disk.
     func saveWindowSize(width: Double, height: Double) {
         lock.lock()
         _settings.windowWidth = min(max(width, MonitorSettings.minWindowWidth), MonitorSettings.maxWindowWidth)
         _settings.windowHeight = min(max(height, MonitorSettings.minWindowHeight), MonitorSettings.maxWindowHeight)
+        _saved.windowWidth = _settings.windowWidth
+        _saved.windowHeight = _settings.windowHeight
+        let snapshot = _saved
         lock.unlock()
-        save(postNotification: false)
+        _ = writeSnapshot(snapshot)
     }
 
     // MARK: export / import

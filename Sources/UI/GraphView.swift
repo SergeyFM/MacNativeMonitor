@@ -114,6 +114,34 @@ final class GraphView: NSView {
 
     override var isFlipped: Bool { true }
 
+    // MARK: hover crosshair (v0.5, Grafana-style)
+
+    /// View-space x of the mouse while hovering the plot; nil = no hover.
+    private var hoverX: CGFloat?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for a in trackingAreas { removeTrackingArea(a) }
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if hoverX == nil || abs(hoverX! - p.x) > 0.5 {
+            hoverX = p.x
+            needsDisplay = true
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoverX != nil {
+            hoverX = nil
+            needsDisplay = true
+        }
+    }
+
     // MARK: drawing
 
     private static let gridAlpha: CGFloat = 0.10   // "very light" grid
@@ -311,6 +339,63 @@ final class GraphView: NSView {
                 x += widths[idx] + 12
             }
         }
+
+        // --- hover crosshair (v0.5): vertical guide at the cursor x, marker
+        // dot + value chip where it crosses each series' line. Drawn last so
+        // it sits above lines and the legend.
+        if let hx = hoverX, hx >= plot.minX, hx <= plot.maxX {
+            let guideX = hx.rounded() + 0.5
+            NSColor.secondaryLabelColor.withAlphaComponent(0.5).setStroke()
+            let guide = NSBezierPath()
+            guide.lineWidth = 1
+            guide.move(to: NSPoint(x: guideX, y: plot.minY))
+            guide.line(to: NSPoint(x: guideX, y: plot.maxY))
+            guide.stroke()
+
+            struct Chip { var y: CGFloat; var text: String }
+            var chips: [Chip] = []
+            for (si, s) in series.enumerated() {
+                let n = s.values.count
+                guard n > 0 else { continue }
+                let maxV = maxVs[si]
+                let full = n >= cap
+                let scroll = full ? CGFloat(frac) * dx : 0
+                // Nearest sample index at the hovered x (inverse of point()).
+                let idx = min(n - 1, max(0, Int(((hx - plot.minX + scroll) / dx).rounded())))
+                let v = s.values[idx]
+                let px = plot.minX + CGFloat(idx) * dx - scroll
+                let py = plot.maxY - CGFloat(min(max(0, v), maxV) / maxV) * plot.height
+                s.color.setFill()
+                NSBezierPath(ovalIn: NSRect(x: px - 2.5, y: py - 2.5, width: 5, height: 5)).fill()
+                chips.append(Chip(y: py, text: s.format(v)))
+            }
+
+            if !chips.isEmpty {
+                let chipFont = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium)
+                let chipH: CGFloat = 15
+                chips.sort { $0.y < $1.y }
+                // Push overlapping chips apart so two series never overprint.
+                for i in 1..<chips.count where chips[i].y - chips[i - 1].y < chipH + 2 {
+                    chips[i].y = chips[i - 1].y + chipH + 2
+                }
+                for chip in chips {
+                    let attrs: [NSAttributedString.Key: Any] = [.font: chipFont, .foregroundColor: NSColor.labelColor]
+                    let tw = (chip.text as NSString).size(withAttributes: attrs).width
+                    var tx = hx + 8
+                    if tx + tw + 8 > plot.maxX { tx = hx - 8 - tw - 8 }   // flip near right edge
+                    tx = max(plot.minX + 1, min(tx, plot.maxX - tw - 9))
+                    let cy = min(max(chip.y - chipH / 2, plot.minY + 1), plot.maxY - chipH - 1)
+                    let bg = NSRect(x: tx - 4, y: cy, width: tw + 8, height: chipH)
+                    NSColor.windowBackgroundColor.withAlphaComponent(0.92).setFill()
+                    NSBezierPath(roundedRect: bg, xRadius: 3, yRadius: 3).fill()
+                    let border = NSBezierPath(roundedRect: bg.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
+                    border.lineWidth = 1
+                    NSColor.tertiaryLabelColor.withAlphaComponent(0.55).setStroke()
+                    border.stroke()
+                    drawText(chip.text, at: NSPoint(x: tx, y: cy + 2), font: chipFont, color: NSColor.labelColor)
+                }
+            }
+        }
     }
 
     /// Relative time label for the x axis: "now", "45s", "2m", "1.5m", "3h".
@@ -355,15 +440,30 @@ final class PerCoreView: NSView {
 
         let n = levels.count
         let slot = bounds.width / CGFloat(n)
+        // v0.5: numeric readout under every column (user request). Reserve a
+        // bottom strip for 8 pt digits; bars scale into the remaining height.
+        // Skipped when slots are too narrow to fit the digits cleanly.
+        let labelH: CGFloat = slot >= 13 ? 12 : 0
+        let labelFont = NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .medium)
+        let barAreaH = bounds.height - labelH
         let barW = max(2, slot - 2)
         for i in 0..<n {
             let pct = min(100, max(0, levels[i])) / 100
             let x = CGFloat(i) * slot + (slot - barW) / 2
-            let fullH = bounds.height - 2
+            let fullH = barAreaH - 2
             let h = CGFloat(pct) * fullH
-            let rect = NSRect(x: x, y: bounds.height - 1 - h, width: barW, height: max(1, h))
-            Self.color(for: levels[i]).withAlphaComponent(0.85).setFill()
+            let rect = NSRect(x: x, y: barAreaH - 1 - h, width: barW, height: max(1, h))
+            let c = Self.color(for: levels[i])
+            c.withAlphaComponent(0.85).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1).fill()
+            if labelH > 0 {
+                let text = String(format: "%.0f", levels[i])
+                let attrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: c]
+                let ts = (text as NSString).size(withAttributes: attrs)
+                (text as NSString).draw(at: NSPoint(x: CGFloat(i) * slot + (slot - ts.width) / 2,
+                                                    y: barAreaH + (labelH - ts.height) / 2),
+                                        withAttributes: attrs)
+            }
         }
     }
 }

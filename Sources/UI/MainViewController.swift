@@ -126,15 +126,28 @@ final class MainViewController: NSViewController {
             let col2 = makeColumn()
             root.addArrangedSubview(col1)
             root.addArrangedSubview(col2)
-            // Greedy packing: each card goes into the column that is
-            // currently shorter, catalog order preserved within each column.
-            var heights: [CGFloat] = [0, 0]
-            for (w, card) in built {
-                let target = heights[0] <= heights[1] ? 0 : 1
-                let col = target == 0 ? col1 : col2
+            // v0.9: column-major split — the user's widget order IS the
+            // reading flow: column 1 keeps the leading run of cards, column
+            // 2 the rest, split where the estimated heights balance best.
+            // The old greedy packer sent each card to the currently shorter
+            // column; that preserved order only WITHIN a column and
+            // scattered the sequence across both — reordering a card in
+            // Settings could make it appear at the top of the other column
+            // (drag "GPU after CPU" -> GPU rendered first on the left).
+            let costs = built.map { (Self.estimatedHeights[$0.0.id] ?? 100) + 8 }
+            let total = costs.reduce(0, +)
+            var split = 1
+            var acc: CGFloat = 0
+            var bestDiff = CGFloat.greatestFiniteMagnitude
+            for k in 1..<costs.count {
+                acc += costs[k - 1]
+                let diff = abs(2 * acc - total)
+                if diff < bestDiff { bestDiff = diff; split = k }
+            }
+            for (i, pair) in built.enumerated() {
+                let col = i < split ? col1 : col2
                 if !col.arrangedSubviews.isEmpty { col.addArrangedSubview(WidgetUI.spacer()) }
-                col.addArrangedSubview(card)
-                heights[target] += (Self.estimatedHeights[w.id] ?? 100) + 8
+                col.addArrangedSubview(pair.1)
             }
         } else {
             // --- single column ---

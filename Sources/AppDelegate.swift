@@ -246,12 +246,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
     /// (CPU / memory / temp / power); GPU, network, fans and disks are opt-in.
     ///
     /// v0.5 fixed-width fields: every part has a CONSTANT character count
-    /// (space-padded via rpad, monospaced font), so the menu-bar item keeps
-    /// the same total length while values change — only toggling which
-    /// widgets are enabled changes the length. Fans now show ALL fans with
-    /// full RPM numbers (no K-suffix), each in a 4-char field.
-    private func rpad(_ s: String, _ w: Int) -> String {
-        s.count >= w ? s : String(repeating: " ", count: w - s.count) + s
+    /// (space-padded, monospaced font), so the menu-bar item keeps the same
+    /// total length while values change — only toggling which widgets are
+    /// enabled changes the length. Fans show ALL fans with full RPM numbers.
+    ///
+    /// v0.9: left-align padding. Parts are now "icon + value + trailing pad":
+    /// the icon sits FLUSH against its value (no drifting gap when the value
+    /// changes width) while the part keeps a constant character count, so the
+    /// menu-bar item length stays stable — the v0.5 guarantee, preserved.
+    private func lpad(_ s: String, _ w: Int) -> String {
+        s.count >= w ? s : s + String(repeating: " ", count: w - s.count)
     }
 
     private func updateStatusTitle(_ s: Sample) {
@@ -261,38 +265,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         // main window uses) — dragging a row in Settings reorders the status
         // line too. Ids without an indicator here (System, Processes) or
         // without data for this sample contribute nothing.
+        // v0.9: every part is "icon + value" with the icon FLUSH against the
+        // value (trailing padding keeps the fixed width) — the icon can never
+        // drift away from its number, so ownership is never ambiguous. CPU
+        // moved from ⚡ to 💻 (the bolt reads as "power", which is its own
+        // widget now); Power gained the ⚡ icon it never had.
         func part(for id: String) -> String? {
             switch id {
             case "cpu":
                 guard let c = s.cpu else { return nil }
-                return "⚡" + String(format: "%3d%%", Int(c.totalPct.rounded()))
+                return "💻" + lpad(String(format: "%d%%", Int(c.totalPct.rounded())), 4)
             case "memory":
                 guard let m = s.mem else { return nil }
-                return "▦" + String(format: "%4.0fG", Double(m.usedBytes) / 1e9)
+                return "▦" + lpad(String(format: "%.0fG", Double(m.usedBytes) / 1e9), 4)
             case "gpu":
                 guard let g = s.gpu else { return nil }
                 if let u = g.utilPct {
-                    return "🎮" + String(format: "%3d%%", Int(u.rounded()))
+                    return "🎮" + lpad(String(format: "%d%%", Int(u.rounded())), 4)
                 }
-                return "🎮" + String(format: "%3.0fG", Double(g.inUseBytes) / 1e9)
+                return "🎮" + lpad(String(format: "%.0fG", Double(g.inUseBytes) / 1e9), 4)
             case "temps":
                 guard let t = s.temp, let v = t.cpuMax ?? t.gpuMax else { return nil }
-                return "🌡" + String(format: "%3d°", Int(v.rounded()))
+                return "🌡" + lpad(String(format: "%d°", Int(v.rounded())), 4)
             case "power":
                 guard let p = s.power, let w = p.chipWatts else { return nil }
-                return String(format: "%3.0fW", w)
+                return "⚡" + lpad(String(format: "%.0fW", w), 4)
             case "bandwidth":
                 guard let b = s.bw else { return nil }
-                return "⇅" + String(format: "%6.1fG", b.readGBs + b.writeGBs)
+                return "⇅" + lpad(String(format: "%.1fG", b.readGBs + b.writeGBs), 6)
             case "network":
                 guard let n = s.net else { return nil }
-                return "↓" + rpad(Fmt.compact(n.rxBytesPerSec), 5) + " ↑" + rpad(Fmt.compact(n.txBytesPerSec), 5)
+                return "↓" + lpad(Fmt.compact(n.rxBytesPerSec), 5) + " ↑" + lpad(Fmt.compact(n.txBytesPerSec), 5)
             case "fans":
                 guard let f = s.fans, !f.isEmpty else { return nil }
-                return "🌀" + f.map { rpad(String(format: "%.0f", $0.currentRPM), 4) }.joined(separator: " ")
+                return "🌀" + f.map { lpad(String(format: "%.0f", $0.currentRPM), 4) }.joined(separator: " ")
             case "disks":
                 guard let d = s.disk, let r = d.readRate, let w = d.writeRate else { return nil }
-                return "💾" + rpad(Fmt.compact(r), 5) + "↓" + rpad(Fmt.compact(w), 5) + "↑"
+                return "💾" + lpad(Fmt.compact(r), 5) + "↓" + lpad(Fmt.compact(w), 5) + "↑"
             default:
                 return nil
             }

@@ -783,9 +783,20 @@ final class WidgetRowView: NSStackView, NSDraggingSource {
     private static let hitPadding: CGFloat = 6
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard bounds.insetBy(dx: 0, dy: -Self.hitPadding).contains(point) else { return nil }
-        if !bounds.contains(point) { return self }   // gap margin -> this row
-        guard let v = super.hitTest(point) else { return nil }
+        // `point` arrives in SUPERVIEW (stack) coordinates — proven by probe:
+        // a nested hitTest receives the point unconverted, and `frame` lives
+        // in that same system, so the two are directly comparable. (v0.8 bug:
+        // the first gap-claim compared the superview-coord point against
+        // `bounds` — the row's OWN coords — so every row except the one at
+        // the stack origin failed the guard and went dead: no checkbox
+        // clicks, no drags.) Default machinery first: it resolves every
+        // in-bounds point correctly, exactly like the pre-v0.8 rows.
+        guard let v = super.hitTest(point) else {
+            // Nothing under the point: it sits in a gap between rows (or off
+            // the stack). Claim the gap margin so a press/drop released there
+            // still lands on this row instead of silently cancelling the drag.
+            return frame.insetBy(dx: 0, dy: -Self.hitPadding).contains(point) ? self : nil
+        }
         // v0.8: the WHOLE row is the drag handle — the ⠿ grip, the widget
         // name and the spacer are non-editable labels; clicks on them drag
         // the row (v0.6/v0.7 only redirected the grip, so the label-filled

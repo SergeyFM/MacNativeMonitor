@@ -17,7 +17,7 @@ final class GraphTicker {
         guard timer == nil else { return }
         let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak table] _ in
             guard let table else { return }
-            for case let v as GraphView in table.allObjects where v.window?.isVisible == true {
+            for v in table.allObjects where v.window?.isVisible == true {
                 v.needsDisplay = true
             }
         }
@@ -30,6 +30,53 @@ final class GraphTicker {
         if table.count == 0 {
             timer?.invalidate()
             timer = nil
+        }
+    }
+}
+
+// MARK: - GraphHoverCoordinator: crosshair synchronized across ALL graphs (v0.6)
+//
+// Hovering any graph draws the same vertical guide on every graph (Grafana's
+// shared-crosshair behavior). The hovered moment is stored as a 0...1
+// fraction of the plot width — every graph shows the same time window, so
+// one fraction maps to the same moment on all of them regardless of card
+// width. Views register here in viewDidMoveToWindow; each draw() reads the
+// fraction and marks its own series at that time. The 30 fps GraphTicker
+// already repaints everything; notify() just makes changes instant.
+final class GraphHoverCoordinator {
+    static let shared = GraphHoverCoordinator()
+    private let table = NSHashTable<GraphView>.weakObjects()
+    private weak var owner: GraphView?
+    /// Hovered moment as a fraction of the plot width (0...1); nil = no hover.
+    private(set) var fraction: CGFloat?
+
+    func add(_ view: GraphView) { table.add(view) }
+
+    func remove(_ view: GraphView) {
+        table.remove(view)
+        if owner === view {
+            owner = nil
+            fraction = nil
+            notify()
+        }
+    }
+
+    func set(_ view: GraphView, _ f: CGFloat) {
+        owner = view
+        fraction = min(1, max(0, f))
+        notify()
+    }
+
+    func clearIfOwner(_ view: GraphView) {
+        guard owner === view else { return }
+        owner = nil
+        fraction = nil
+        notify()
+    }
+
+    private func notify() {
+        for v in table.allObjects where v.window?.isVisible == true {
+            v.needsDisplay = true
         }
     }
 }
@@ -53,13 +100,14 @@ final class GraphTicker {
 //  - v0.4 timeframe: the visible sample count is derived live from
 //    Settings.graphWindowSeconds, so the timeframe dropdown affects every
 //    graph without rebuilding anything;
-//  - legend (color dot + name + current value) top-right inside the plot.
+//  - v0.8: the in-plot legend row was REMOVED — it duplicated the card's
+//    value row; per-series current values now appear only in hover chips.
 final class GraphView: NSView {
     struct Series {
         var name: String
         var color: NSColor
         var values: [Double]
-        /// Current-value text for the legend, e.g. "12.3 MB/s".
+        /// Current-value text for hover chips, e.g. "12.3 MB/s".
         var format: (Double) -> String
         /// Compact text for y-axis ticks, e.g. "1.2M".
         var axisFormat: (Double) -> String
@@ -70,6 +118,19 @@ final class GraphView: NSView {
     private let secondsPerSample: () -> Double
     /// When the most recent setSeries() arrived — the animation clock (v0.4).
     private var lastTick = Date()
+
+    // v0.6: the plot's horizontal insets are shared with PerCoreView so the
+    // per-core bars line up vertically with the graphs above/below them, and
+    // so nothing (chips, labels) is ever drawn past the right edge.
+    static let plotLeftMargin: CGFloat = 36
+    static let plotRightMargin: CGFloat = 6
+
+    /// The plotting area (excludes the y-axis label gutter and x-axis strip).
+    private var plotRect: NSRect {
+        NSRect(x: Self.plotLeftMargin, y: 3,
+               width: bounds.width - Self.plotLeftMargin - Self.plotRightMargin,
+               height: bounds.height - 14 - 3)
+    }
 
     init(fixedMax: Double? = nil,
          secondsPerSample: @escaping () -> Double = { SettingsStore.shared.settings.refreshInterval }) {
@@ -107,17 +168,21 @@ final class GraphView: NSView {
             lastTick = Date()   // resync: a view that was off-screen must not
                                 // animate a jump for the time it was hidden
             GraphTicker.shared.add(self)
+            GraphHoverCoordinator.shared.add(self)
         } else {
             GraphTicker.shared.remove(self)
+            GraphHoverCoordinator.shared.remove(self)
         }
     }
 
     override var isFlipped: Bool { true }
 
-    // MARK: hover crosshair (v0.5, Grafana-style)
-
-    /// View-space x of the mouse while hovering the plot; nil = no hover.
-    private var hoverX: CGFloat?
+    // MARK: hover crosshair (v0.6 — synchronized across all graphs)
+    //
+    // The hovered moment is a fraction of the plot width owned by
+    // GraphHoverCoordinator: every registered graph reads it in draw() and
+    // draws the guide + value chips at that moment (Grafana's shared
+    // crosshair). Per-view state would only ever highlight the hovered one.
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -129,22 +194,30 @@ final class GraphView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        if hoverX == nil || abs(hoverX! - p.x) > 0.5 {
-            hoverX = p.x
-            needsDisplay = true
+        let plot = plotRect
+        guard plot.width > 20 else { return }
+        if p.x >= plot.minX && p.x <= plot.maxX {
+            let f = (p.x - plot.minX) / plot.width
+            if let cur = GraphHoverCoordinator.shared.fraction, abs(cur - f) > 0.0005 {
+                GraphHoverCoordinator.shared.set(self, f)
+            } else if GraphHoverCoordinator.shared.fraction == nil {
+                GraphHoverCoordinator.shared.set(self, f)
+            }
+        } else {
+            GraphHoverCoordinator.shared.clearIfOwner(self)
         }
     }
 
     override func mouseExited(with event: NSEvent) {
-        if hoverX != nil {
-            hoverX = nil
-            needsDisplay = true
-        }
+        GraphHoverCoordinator.shared.clearIfOwner(self)
     }
 
     // MARK: drawing
 
     private static let gridAlpha: CGFloat = 0.10   // "very light" grid
+    /// v0.7: cap on points drawn per series — 6 h windows are decimated to
+    /// this density; past ~4 pts/px every sample is invisible anyway.
+    private static let maxDrawPoints = 4000
 
     /// Smooth-step easing for the newest segment growing into place (v0.4).
     private static func easeOutCubic(_ t: Double) -> Double {
@@ -166,11 +239,7 @@ final class GraphView: NSView {
         guard bounds.width > 60, bounds.height > 28 else { return }
 
         // Layout: y-axis value labels on the left, x-axis time labels below.
-        let leftMargin: CGFloat = 36
-        let bottomMargin: CGFloat = 14
-        let plot = NSRect(x: leftMargin, y: 3,
-                          width: bounds.width - leftMargin - 6,
-                          height: bounds.height - bottomMargin - 3)
+        let plot = plotRect
         guard plot.width > 20, plot.height > 12 else { return }
 
         // Plot background.
@@ -274,14 +343,25 @@ final class GraphView: NSView {
             // the previous point's position into place (grows over the first
             // 60% of the interval, then rests until the next sample).
             var pts: [NSPoint] = []
-            pts.reserveCapacity(n)
-            for i in 0..<n { pts.append(point(s, i, maxV, scroll: scroll)) }
-            if !full, n >= 2 {
+            // v0.7: decimate very long windows so drawing stays cheap. Real
+            // sample indices are kept, so x positions stay correct; the exact
+            // newest sample is always drawn last.
+            let step = n > Self.maxDrawPoints
+                ? Int(ceil(Double(n) / Double(Self.maxDrawPoints))) : 1
+            pts.reserveCapacity(min(n, Self.maxDrawPoints + 1))
+            if step == 1 {
+                for i in 0..<n { pts.append(point(s, i, maxV, scroll: scroll)) }
+            } else {
+                var i = 0
+                while i < n { pts.append(point(s, i, maxV, scroll: scroll)); i += step }
+                if (n - 1) % step != 0 { pts.append(point(s, n - 1, maxV, scroll: scroll)) }
+            }
+            if !full, pts.count >= 2 {
                 let e = Self.easeOutCubic(min(1.0, frac / 0.6))
                 if e < 1.0 {
-                    let a = pts[n - 2], b = pts[n - 1]
-                    pts[n - 1] = NSPoint(x: a.x + (b.x - a.x) * CGFloat(e),
-                                         y: a.y + (b.y - a.y) * CGFloat(e))
+                    let a = pts[pts.count - 2], b = pts[pts.count - 1]
+                    pts[pts.count - 1] = NSPoint(x: a.x + (b.x - a.x) * CGFloat(e),
+                                                 y: a.y + (b.y - a.y) * CGFloat(e))
                 }
             }
 
@@ -291,7 +371,7 @@ final class GraphView: NSView {
                 let fill = NSBezierPath()
                 fill.move(to: NSPoint(x: plot.minX, y: plot.maxY))
                 for p in pts { fill.line(to: p) }
-                fill.line(to: NSPoint(x: pts[n - 1].x, y: plot.maxY))
+                fill.line(to: NSPoint(x: pts[pts.count - 1].x, y: plot.maxY))
                 fill.close()
                 s.color.withAlphaComponent(0.16).setFill()
                 fill.fill()
@@ -307,43 +387,24 @@ final class GraphView: NSView {
             line.stroke()
 
             // "Now" dot at the newest sample.
-            let last = pts[n - 1]
+            let last = pts[pts.count - 1]
             s.color.setFill()
             NSBezierPath(ovalIn: NSRect(x: last.x - 2, y: last.y - 2, width: 4, height: 4)).fill()
         }
 
         NSGraphicsContext.current?.restoreGraphicsState()
 
-        // --- legend (top-right): color dot + name + current value ---
-        let legendFont = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium)
-        var items: [(String, NSColor)] = []
-        for s in series where !s.values.isEmpty {
-            items.append(("\(s.name) \(s.format(s.values[s.values.count - 1]))", s.color))
-        }
-        if !items.isEmpty {
-            var totalWidth: CGFloat = 0
-            var widths: [CGFloat] = []
-            for (text, _) in items {
-                let w = (text as NSString).size(withAttributes: [.font: legendFont]).width
-                widths.append(w)
-                totalWidth += w + 12   // dot + gap
-            }
-            totalWidth -= 12
-            var x = plot.maxX - totalWidth - 2
-            let yTop = plot.minY + 2
-            for (idx, item) in items.enumerated() {
-                let (text, color) = item
-                color.setFill()
-                NSBezierPath(ovalIn: NSRect(x: x, y: yTop + 3, width: 5, height: 5)).fill()
-                drawText(text, at: NSPoint(x: x + 8, y: yTop), font: legendFont, color: color)
-                x += widths[idx] + 12
-            }
-        }
+        // v0.8: the old legend row ("• CPU 13 %") duplicated the value row
+        // above every graph, so it is gone — current values live in the
+        // card's value row; per-series values on demand in the hover chips.
 
-        // --- hover crosshair (v0.5): vertical guide at the cursor x, marker
-        // dot + value chip where it crosses each series' line. Drawn last so
-        // it sits above lines and the legend.
-        if let hx = hoverX, hx >= plot.minX, hx <= plot.maxX {
+        // --- hover crosshair (v0.6, Grafana shared-crosshair): vertical
+        // guide + marker dot + value chip where it crosses each series' line.
+        // Driven by GraphHoverCoordinator, so hovering ANY graph draws the
+        // guide on ALL of them at the same moment. Drawn last so it sits
+        // above the lines.
+        if let hf = GraphHoverCoordinator.shared.fraction {
+            let hx = plot.minX + hf * plot.width
             let guideX = hx.rounded() + 0.5
             NSColor.secondaryLabelColor.withAlphaComponent(0.5).setStroke()
             let guide = NSBezierPath()
@@ -408,7 +469,9 @@ final class GraphView: NSView {
                 ? String(format: "%.0fm", minutes)
                 : String(format: "%.1fm", minutes)
         }
-        return String(format: "%.1fh", seconds / 3600)
+        let hours = seconds / 3600
+        return hours == hours.rounded() ? String(format: "%.0fh", hours)
+                                        : String(format: "%.1fh", hours)
     }
 }
 
@@ -435,21 +498,29 @@ final class PerCoreView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let bounds = self.bounds
         guard bounds.width > 4, !levels.isEmpty else { return }
+        // v0.6: align with the graph plot area above/below (the same left /
+        // right insets GraphView uses) so the bars read as the same width as
+        // the graphs around them, and the last core's number stays inside
+        // the plot's right edge instead of running past it.
+        let area = NSRect(x: GraphView.plotLeftMargin, y: 0,
+                          width: max(1, bounds.width - GraphView.plotLeftMargin - GraphView.plotRightMargin),
+                          height: bounds.height)
+        guard area.width > 4 else { return }
         NSColor(calibratedWhite: 0.5, alpha: 0.06).setFill()
-        bounds.fill()
+        area.fill()
 
         let n = levels.count
-        let slot = bounds.width / CGFloat(n)
+        let slot = area.width / CGFloat(n)
         // v0.5: numeric readout under every column (user request). Reserve a
         // bottom strip for 8 pt digits; bars scale into the remaining height.
         // Skipped when slots are too narrow to fit the digits cleanly.
         let labelH: CGFloat = slot >= 13 ? 12 : 0
         let labelFont = NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .medium)
-        let barAreaH = bounds.height - labelH
+        let barAreaH = area.height - labelH
         let barW = max(2, slot - 2)
         for i in 0..<n {
             let pct = min(100, max(0, levels[i])) / 100
-            let x = CGFloat(i) * slot + (slot - barW) / 2
+            let x = area.minX + CGFloat(i) * slot + (slot - barW) / 2
             let fullH = barAreaH - 2
             let h = CGFloat(pct) * fullH
             let rect = NSRect(x: x, y: barAreaH - 1 - h, width: barW, height: max(1, h))
@@ -460,7 +531,11 @@ final class PerCoreView: NSView {
                 let text = String(format: "%.0f", levels[i])
                 let attrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: c]
                 let ts = (text as NSString).size(withAttributes: attrs)
-                (text as NSString).draw(at: NSPoint(x: CGFloat(i) * slot + (slot - ts.width) / 2,
+                // v0.6: clamp inside the plot area so the last column's
+                // digits are never cut off at the right edge.
+                let lx = min(max(area.minX + CGFloat(i) * slot + (slot - ts.width) / 2,
+                                 area.minX), area.maxX - ts.width)
+                (text as NSString).draw(at: NSPoint(x: lx,
                                                     y: barAreaH + (labelH - ts.height) / 2),
                                         withAttributes: attrs)
             }

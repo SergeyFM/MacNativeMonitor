@@ -114,6 +114,17 @@ enum WidgetUI {
         }
         for sub in view.subviews { forceWidths(in: sub, hInset: hInset) }
     }
+
+    /// v0.7: re-apply forceWidths' edge pins to a row that was detached and
+    /// re-inserted (↑/↓ move, drag reorder, or a saved-order block relocate).
+    /// removeFromSuperview() destroys the pins forceWidths installed, so a
+    /// moved row otherwise floats at the stack's raw left edge instead of
+    /// hInset — the row lands ~20pt left of its neighbours.
+    static func repinWidths(_ row: NSView, in stack: NSStackView, hInset: CGFloat = 0) {
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: hInset).isActive = true
+        row.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -hInset).isActive = true
+    }
 }
 
 // Fan colors for the overlay graph (v0.3): one distinct color per fan index,
@@ -159,8 +170,8 @@ final class CPUWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
+        value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         graph = WidgetUI.graph(box, height: 84, fixedMax: 100)
-        value = WidgetUI.valueRow(box)
         perCore = PerCoreView()
         perCore.translatesAutoresizingMaskIntoConstraints = false
         perCore.heightAnchor.constraint(equalToConstant: 51).isActive = true
@@ -191,8 +202,8 @@ final class MemoryWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
+        value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         graph = WidgetUI.graph(box, height: 84, fixedMax: 100)
-        value = WidgetUI.valueRow(box)
         detail = WidgetUI.smallRow(box)
         return card
     }
@@ -232,9 +243,9 @@ final class GPUWidget: MonitorWidget {
         let (card, box) = WidgetUI.card(title)
         // v0.3: GPU utilization graph (like the CPU one) + memory graph,
         // each on its own row.
+        value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         utilGraph = WidgetUI.graph(box, height: 84, fixedMax: 100)
         memGraph = WidgetUI.graph(box, height: 84, fixedMax: 100)
-        value = WidgetUI.valueRow(box)
         return card
     }
 
@@ -266,8 +277,8 @@ final class TempWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
+        value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         graph = WidgetUI.graph(box, height: 84)
-        value = WidgetUI.valueRow(box)
         return card
     }
 
@@ -308,10 +319,10 @@ final class FanWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
+        value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         // v0.3: all fans on ONE graph, each in its own color (FanPalette),
         // independently scaled so slow and fast fans both stay visible.
         graph = WidgetUI.graph(box, height: 84)
-        value = WidgetUI.valueRow(box)
         return card
     }
 
@@ -342,9 +353,9 @@ final class PowerWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
+        value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         // v0.3: chip/CPU/GPU rails overlaid on one graph, one color each.
         graph = WidgetUI.graph(box, height: 84)
-        value = WidgetUI.valueRow(box)
         // v0.5: the per-rail breakdown moved to its own dynamic row so the
         // value row stays short ("Chip X.X W") and always shows a number —
         // the old combined string was long enough to truncate it away at
@@ -450,10 +461,10 @@ final class NetworkWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
+        value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         // v0.3: rx + tx on ONE graph (blue/orange), one graph per row so
         // bursts line up in time with the other widgets' charts.
         graph = WidgetUI.graph(box, height: 84)
-        value = WidgetUI.valueRow(box)
         WidgetUI.smallRow(box, text: "↓ receive · ↑ transmit (physical interfaces)")
         return card
     }
@@ -519,8 +530,8 @@ final class BandwidthWidget: MonitorWidget {
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
+        value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         graph = WidgetUI.graph(box, height: 84)
-        value = WidgetUI.valueRow(box)
         WidgetUI.smallRow(box, text: "DRAM traffic via IOReport AMC counters (sudoless)")
         return card
     }

@@ -209,9 +209,10 @@ struct MonitorSettings: Codable, Equatable {
     static let timeframeOptions: [(label: String, seconds: Double)] = [
         ("30 seconds", 30), ("1 minute", 60), ("2 minutes", 120), ("5 minutes", 300),
         ("15 minutes", 900), ("30 minutes", 1800), ("1 hour", 3600),
+        ("3 hours", 10800), ("6 hours", 21600),   // v0.7
     ]
     static let minGraphWindow = 15.0
-    static let maxGraphWindow = 3600.0
+    static let maxGraphWindow = 21600.0   // v0.7: history always keeps up to 6 h
 
     // Tolerant decode so v0.2 files (no window size, no menuBar flags) load.
     init(from decoder: Decoder) throws {
@@ -227,6 +228,10 @@ struct MonitorSettings: Codable, Equatable {
     }
 
     /// Drop unknown widget ids, append catalog widgets missing from the list.
+    /// v0.6: ORDER IS USER DATA — the Settings drag-reorder writes it and the
+    /// main window + status bar follow it, so reconcile must NOT re-sort into
+    /// catalog order anymore: it only drops unknown ids and appends ids that
+    /// are new in the catalog at the end.
     mutating func reconcileWidgets() {
         var known = Set(WidgetCatalog.all.map(\.id))
         widgets = widgets.filter { known.contains($0.id) }
@@ -235,9 +240,6 @@ struct MonitorSettings: Codable, Equatable {
             widgets.append(WidgetConfig(id: entry.id, title: entry.title, visible: true,
                                         menuBar: entry.menuBarDefault))
         }
-        // Preserve catalog order.
-        let order = Dictionary(uniqueKeysWithValues: WidgetCatalog.all.enumerated().map { ($0.element.id, $0.offset) })
-        widgets.sort { (order[$0.id] ?? 999) < (order[$1.id] ?? 999) }
     }
 
     mutating func sanitize() {

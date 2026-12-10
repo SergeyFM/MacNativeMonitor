@@ -14,6 +14,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private var widgetChecks: [String: NSButton] = [:]
     /// v0.3: per-widget "show in menu-bar status line" checkbox.
     private var menuBarChecks: [String: NSButton] = [:]
+    /// v0.6: draggable widget rows — drag a row up/down to reorder; the main
+    /// window and the status bar follow the new order (saved with Save).
+    private var widgetRows: [String: WidgetRowView] = [:]
+    /// Throttle for live order commits during a drag (the drop commit always goes through).
+    private var lastOrderCommit = Date.distantPast
     private var stringFields: [String: NSTextField] = [:]   // SensorConfig key path string → field
     private var listFields: [String: NSTextField] = [:]
     private var doubleFields: [String: NSTextField] = [:]
@@ -26,8 +31,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     init(store: SettingsStore = .shared) {
         self.store = store
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
-            styleMask: [.titled, .closable, .miniaturizable],
+            // v0.7: taller default so the full form (incl. the Save/Export
+            // row) fits without scrolling, and user-resizable — the scroll
+            // view adapts to any size.
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 800),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
         window.title = "Mac Native Monitor — Settings"
         super.init(window: window)
@@ -106,11 +114,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         content.addArrangedSubview(groupLabel("Widgets"))
         content.addArrangedSubview(hintLabel(
             "\"Visible\" shows the card in the main window · \"Status bar\" adds a compact\n" +
-            "indicator for that metric to the menu-bar status line."))
-        for entry in WidgetCatalog.all {
-            let row = NSStackView()
+            "indicator for that metric to the menu-bar status line.\n" +
+            "Drag a row (⠿ handle or row background) to reorder — the main window\n" +
+            "and the status bar follow the new order.", maxLines: 0))
+        // v0.6: rows are draggable and built in the STORED order (what the
+        // user last saved / Cancel reverted to), not catalog order.
+        let catalogEntries = Dictionary(uniqueKeysWithValues: WidgetCatalog.all.map { ($0.id, $0) })
+        var orderedEntries = store.settings.widgets.compactMap { catalogEntries[$0.id] }
+        let storedIds = Set(orderedEntries.map { $0.id })
+        orderedEntries += WidgetCatalog.all.filter { !storedIds.contains($0.id) }
+        for entry in orderedEntries {
+            let row = WidgetRowView()
             row.orientation = .horizontal
             row.spacing = 8
+            row.widgetID = entry.id
+            row.reorderBlock = { [weak self] ids, isFinal in
+                self?.widgetOrderChanged(ids, isFinal: isFinal)
+            }
+            // v0.8: drag & drop is the ONLY reorder affordance — the row itself
+            // is the drag handle (WidgetRowView), the ⠿ glyph just marks it.
+            row.registerForDraggedTypes([WidgetRowView.dragType])
+            let grip = NSTextField(labelWithString: "⠿")
+            grip.font = NSFont.systemFont(ofSize: 11)
+            grip.textColor = NSColor.tertiaryLabelColor
+            row.gripView = grip
+            row.addArrangedSubview(grip)
             let check = NSButton(checkboxWithTitle: entry.title, target: self,
                                  action: #selector(widgetCheckChanged(_:)))
             check.tag = 0
@@ -132,6 +160,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 row.addArrangedSubview(mb)
             }
             content.addArrangedSubview(row)
+            widgetRows[entry.id] = row
         }
 
         // --- Sensors ---
@@ -226,11 +255,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         return l
     }
 
-    private func hintLabel(_ text: String) -> NSTextField {
+    private func hintLabel(_ text: String, maxLines: Int = 2) -> NSTextField {
         let l = NSTextField(labelWithString: text)
         l.font = .systemFont(ofSize: 10)
         l.textColor = .tertiaryLabelColor
-        l.maximumNumberOfLines = 2
+        l.maximumNumberOfLines = maxLines   // v0.7: 0 = unlimited (multi-line hints)
         l.usesSingleLineMode = false
         l.lineBreakMode = .byWordWrapping
         return l
@@ -320,6 +349,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         for (k, f) in doubleFields {
             f.stringValue = String(format: "%g", doubleValue(for: k, in: s.sensors) ?? 0)
         }
+        syncWidgetRowOrder()   // v0.6: form rows follow the (possibly reverted) order
     }
 
     // Key-path string → value bridges (keeps the form generic).
@@ -375,13 +405,28 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         // v0.5: widgets without a "Status bar" checkbox (System, Processes)
         // keep their existing menuBar flag instead of silently clearing it.
         let prevMenuBar = Dictionary(uniqueKeysWithValues: s.widgets.map { ($0.id, $0.menuBar) })
-        s.widgets = WidgetCatalog.all.map { entry in
-            WidgetConfig(id: entry.id, title: entry.title,
+        // v0.6: ORDER IS USER DATA — keep the stored order (the drag-reorder
+        // writes it live), refresh each config from its checkboxes, then
+        // append catalog widgets that aren't stored yet, in catalog order.
+        var seenWidgetIds = Set<String>()
+        var orderedWidgets: [WidgetConfig] = []
+        for wc in s.widgets {
+            seenWidgetIds.insert(wc.id)
+            var cfg = wc
+            if let cb = widgetChecks[wc.id] { cfg.visible = cb.state == .on }
+            if WidgetCatalog.isMenuBarCapable(wc.id), let mb = menuBarChecks[wc.id] {
+                cfg.menuBar = mb.state == .on
+            }
+            orderedWidgets.append(cfg)
+        }
+        for entry in WidgetCatalog.all where !seenWidgetIds.contains(entry.id) {
+            orderedWidgets.append(WidgetConfig(id: entry.id, title: entry.title,
                          visible: widgetChecks[entry.id]?.state == .on,
                          menuBar: WidgetCatalog.isMenuBarCapable(entry.id)
                              ? (menuBarChecks[entry.id]?.state == .on)
-                             : (prevMenuBar[entry.id] ?? false))
+                             : (prevMenuBar[entry.id] ?? false)))
         }
+        s.widgets = orderedWidgets
         for (k, f) in stringFields {
             switch k {
             case String(describing: \SensorConfig.fanCountKey): s.sensors.fanCountKey = f.stringValue
@@ -527,6 +572,55 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
     }
 
+    // MARK: widget drag-reorder (v0.6)
+
+    /// The dragged row order, applied live: the settings model is reordered
+    /// immediately (the main window re-listens and follows) and widgetsChanged
+    /// makes the status bar re-partition too. Throttled during a drag so the
+    /// form stays smooth; the final commit on drop is always delivered.
+    /// Like every other edit it stays UNSAVED until Save — Cancel reverts it.
+    private func widgetOrderChanged(_ ids: [String], isFinal: Bool = false) {
+        guard isFinal || Date().timeIntervalSince(lastOrderCommit) > 0.1 else { return }
+        lastOrderCommit = Date()
+        store.apply({ s in
+            s.widgets.sort { a, b in
+                let ia = ids.firstIndex(of: a.id) ?? Int.max
+                let ib = ids.firstIndex(of: b.id) ?? Int.max
+                return ia < ib
+            }
+        }, widgetsChanged: true)
+        if isFinal {
+            flash(status: "Widget order changed — Save to keep")
+        }
+    }
+
+    /// Re-position the form rows to match the settings model's order (used
+    /// after Save/Cancel/Import/Reset so the form always mirrors what is live).
+    private func syncWidgetRowOrder() {
+        guard let anyRow = widgetRows.values.first,
+              let content = anyRow.superview as? NSStackView else { return }
+        let rowsNow = content.arrangedSubviews.compactMap { $0 as? WidgetRowView }
+        guard !rowsNow.isEmpty else { return }
+        // Desired order: the stored widget order first, then any row without
+        // a stored entry (defensive — buildForm falls back to the catalog).
+        let byID = Dictionary(uniqueKeysWithValues: rowsNow.map { ($0.widgetID, $0) })
+        var desired: [WidgetRowView] = []
+        for wc in store.settings.widgets { if let r = byID[wc.id] { desired.append(r) } }
+        for r in rowsNow where !desired.contains(where: { $0 === r }) { desired.append(r) }
+        guard desired.map(\.widgetID) != rowsNow.map(\.widgetID) else { return }
+        // v0.7 FIX: the old version anchored at an ARBITRARY dictionary row
+        // (widgetRows.values.first is not necessarily the topmost row), which
+        // relocated every row to the wrong stack index — the form came out
+        // scrambled. Instead: detach the whole row block and re-insert it in
+        // the desired order at the index where the block started. Rows are
+        // contiguous (buildForm adds them back to back, and every reorder
+        // moves them as a block).
+        let anchorIdx = rowsNow.compactMap { content.arrangedSubviews.firstIndex(of: $0) }.min()!
+        for r in rowsNow { content.removeArrangedSubview(r); r.removeFromSuperview() }
+        for (i, r) in desired.enumerated() { content.insertArrangedSubview(r, at: anchorIdx + i) }
+        for r in desired { WidgetUI.repinWidths(r, in: content, hInset: 20) }
+    }
+
     /// v0.4: widget visibility applies the moment it is toggled.
     @objc private func widgetCheckChanged(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
@@ -636,5 +730,219 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             self?.window?.title = "Mac Native Monitor — Settings"
         }
+    }
+}
+
+// MARK: - WidgetRowView: drag-reorderable settings row (v0.6 → v0.8)
+//
+// A stack row dragged with the REAL NSDragging system: grab the row (the ⠿
+// handle marks it; checkboxes keep their own clicks), an accent insertion
+// line shows where it will land, and the drop reorders the stack. The
+// controller receives the new id order on drop, so the main window and the
+// status bar follow the reorder immediately. (v0.6/v0.7's hand-rolled
+// mouseDragged swap compared the dragged row's OWN static centre against its
+// neighbours — a value that never changes mid-drag — so no swap could ever
+// trigger; the dragging-session path below is the reliable one.)
+final class WidgetRowView: NSStackView, NSDraggingSource {
+    /// Pasteboard type carrying the dragged widget's id.
+    static let dragType = NSPasteboard.PasteboardType("com.macnativedonitor.widgetrow")
+
+    /// Widget id this row represents (the reorder order is emitted as ids).
+    var widgetID: String = ""
+    /// The ⠿ handle: clicks on it drag the row instead of selecting text.
+    weak var gripView: NSView?
+    /// (new id order, isFinalCommit). Fired on drop with the final order.
+    var reorderBlock: (([String], Bool) -> Void)?
+
+    // v0.8 drag state
+    private var dragStartWindowPoint: NSPoint?
+    private var rowDragActive = false
+    private enum DropSide { case none, above, below }
+    private var dropSide: DropSide = .none
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedWhite: 0.5, alpha: 0.04).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        // v0.8: accent insertion line while another row hovers above/below it.
+        if dropSide != .none {
+            NSColor.controlAccentColor.setFill()
+            let h: CGFloat = 3
+            let y = isFlipped
+                ? (dropSide == .above ? 0 : bounds.maxY - h)
+                : (dropSide == .above ? bounds.maxY - h : 0)
+            NSBezierPath(roundedRect: NSRect(x: 2, y: y, width: bounds.width - 4, height: h),
+                         xRadius: 1.5, yRadius: 1.5).fill()
+        }
+    }
+
+    /// Gap margin claimed around the row for hit-testing. The settings
+    /// stack spaces rows ~10px apart; a drop (or press) released in that
+    /// dead zone finds no view and silently cancels the drag, so each row
+    /// claims a margin into the gaps. Adjacent margins meet at the gap
+    /// centre; z-order decides overlaps, which is deterministic.
+    private static let hitPadding: CGFloat = 6
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard bounds.insetBy(dx: 0, dy: -Self.hitPadding).contains(point) else { return nil }
+        if !bounds.contains(point) { return self }   // gap margin -> this row
+        guard let v = super.hitTest(point) else { return nil }
+        // v0.8: the WHOLE row is the drag handle — the ⠿ grip, the widget
+        // name and the spacer are non-editable labels; clicks on them drag
+        // the row (v0.6/v0.7 only redirected the grip, so the label-filled
+        // middle of a row ate the mouse and never started a drag).
+        // Checkboxes and buttons keep their own clicks.
+        if v === self || v === gripView { return self }
+        if let label = v as? NSTextField, !label.isEditable { return self }
+        return v
+    }
+
+    // MARK: dragging the row (source)
+
+    override func mouseDown(with event: NSEvent) {
+        dragStartWindowPoint = event.locationInWindow
+        rowDragActive = false
+        // Intentionally not calling super: the row itself is the drag handle.
+        // Checkbox subviews receive their own clicks through hitTest.
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !rowDragActive, let start = dragStartWindowPoint else { return }
+        let now = event.locationInWindow
+        // Threshold so an ordinary click never starts a drag session.
+        guard abs(now.x - start.x) + abs(now.y - start.y) > 6 else { return }
+        rowDragActive = true
+        beginDragging(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStartWindowPoint = nil
+    }
+
+    private func beginDragging(with event: NSEvent) {
+        guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else {
+            return
+        }
+        cacheDisplay(in: bounds, to: rep)
+        let image = NSImage(size: bounds.size)
+        image.addRepresentation(rep)
+        // v0.8: the writer MUST hand out dragType — a bare NSString writer
+        // lands in .string, and the rows read dragType, so every drop was
+        // silently rejected (drag session ran, nothing moved).
+        let item = NSDraggingItem(pasteboardWriter: RowIDWriter(widgetID: widgetID))
+        item.setDraggingFrame(bounds, contents: image)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    /// Required by NSDraggingSource: the drag hands out a copy of the row id.
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
+    }
+
+    /// The REAL source-side end callback. v0.8 fix: the previous
+    /// `draggingEnded(_ session: NSDraggingSession)` matched no protocol
+    /// method (NSDraggingSource's end callback is
+    /// draggingSession:endedAtPoint:operation:, imported into Swift as
+    /// draggingSession(_:endedAt:operation:)), so it never fired and row
+    /// state was never reset after a drag.
+    func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint,
+                         operation: NSDragOperation) {
+        // Fires after a drop OR a cancelled drag — reset source state.
+        rowDragActive = false
+        dragStartWindowPoint = nil
+        setDropSide(.none)
+    }
+
+    // MARK: receiving drops (destination)
+
+    private func canAccept(_ info: NSDraggingInfo) -> Bool {
+        guard !widgetID.isEmpty else {
+            return false
+        }
+        guard let draggedID = info.draggingPasteboard.string(forType: Self.dragType) else {
+            return false
+        }
+        guard draggedID != widgetID else {
+            return false
+        }
+        return true
+    }
+
+    private func cursorSide(_ info: NSDraggingInfo) -> DropSide {
+        let p = convert(info.draggingLocation, from: nil)
+        // "above" = the half that comes first in the stack's visual order;
+        // a non-flipped view grows upward, a flipped one downward.
+        let upperHalf = isFlipped ? p.y < bounds.midY : p.y > bounds.midY
+        return upperHalf ? .above : .below
+    }
+
+    private func setDropSide(_ s: DropSide) {
+        guard dropSide != s else { return }
+        dropSide = s
+        needsDisplay = true
+    }
+
+    override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation {
+        guard canAccept(info) else { return [] }
+        setDropSide(cursorSide(info))
+        return .copy
+    }
+
+    override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation {
+        let ok = canAccept(info)
+        if ok { setDropSide(cursorSide(info)) }
+        return ok ? .copy : []
+    }
+
+    override func draggingExited(_ info: NSDraggingInfo?) {
+        setDropSide(.none)
+    }
+
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+        let rowsInStack = (superview as? NSStackView)?.arrangedSubviews
+            .compactMap { $0 as? WidgetRowView } ?? []
+        guard canAccept(info),
+              let stack = superview as? NSStackView,
+              let draggedID = info.draggingPasteboard.string(forType: Self.dragType),
+              let sourceRow = rowsInStack.first(where: { $0.widgetID == draggedID }),
+              sourceRow !== self,
+              let targetIdx = stack.arrangedSubviews.firstIndex(of: self),
+              let sourceIdx = stack.arrangedSubviews.firstIndex(of: sourceRow) else { return false }
+        // Landing slot: directly above/below this target row. Removing the
+        // source first shifts the target's index when it sat before the slot.
+        let base = (dropSide == .below) ? targetIdx + 1 : targetIdx
+        let insertIdx = sourceIdx < base ? base - 1 : base
+        stack.removeArrangedSubview(sourceRow)
+        sourceRow.removeFromSuperview()
+        stack.insertArrangedSubview(sourceRow,
+                                   at: min(max(0, insertIdx), stack.arrangedSubviews.count))
+        WidgetUI.repinWidths(sourceRow, in: stack, hInset: 20)
+        // Clear every row's insertion line, then commit the new order.
+        for r in stack.arrangedSubviews.compactMap({ $0 as? WidgetRowView }) {
+            r.setDropSide(.none)
+        }
+        let ids = stack.arrangedSubviews.compactMap { $0 as? WidgetRowView }.map(\.widgetID)
+        reorderBlock?(ids, true)
+        return true
+    }
+}
+
+/// v0.8: minimal NSPasteboardWriting that hands the dragged widget id over
+/// under WidgetRowView.dragType (a bare NSString would land in .string and
+/// the rows never find it — the drop is rejected without any error).
+private final class RowIDWriter: NSObject, NSPasteboardWriting {
+    private let widgetID: String
+    init(widgetID: String) { self.widgetID = widgetID }
+
+    func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+        [WidgetRowView.dragType]
+    }
+
+    func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        type == WidgetRowView.dragType ? widgetID as NSString : nil
+    }
+
+    func writingOptions(forType type: NSPasteboard.PasteboardType) -> NSPasteboard.WritingOptions {
+        []
     }
 }

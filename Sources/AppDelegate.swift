@@ -3,13 +3,17 @@ import AppKit
 extension NSToolbarItem.Identifier {
     static let appearanceToggle = NSToolbarItem.Identifier("appearanceToggle")
     static let settingsButton = NSToolbarItem.Identifier("settingsButton")
+    static let timeframeMenu = NSToolbarItem.Identifier("timeframeMenu")   // v0.7
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSWindowDelegate, NSMenuDelegate {
     private var window: NSWindow!
     private var vc: MainViewController!
     private var statusItem: NSStatusItem?
     private var appearanceItem: NSToolbarItem?
+    /// v0.7: graph-timeframe picker in the toolbar — a menu item (clock icon)
+    /// whose menu is rebuilt on open so the checkmark follows the live value.
+    private let timeframeMenu = NSMenu()
     private var settingsController: SettingsWindowController?
     private let sampler = Sampler()
     private var lastSample: Sample?
@@ -110,6 +114,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         // v0.3: icon-only toolbar buttons — no text labels, standard small
         // toolbar rendering (no custom views).
         switch itemIdentifier {
+        case .timeframeMenu:
+            // v0.7: timeframe dropdown next to the theme/settings buttons.
+            let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = ""
+            item.paletteLabel = "Timeframe"
+            item.toolTip = "Graph timeframe"
+            item.image = NSImage(systemSymbolName: "clock", accessibilityDescription: "Timeframe")
+            timeframeMenu.delegate = self
+            item.menu = timeframeMenu
+            return item
         case .appearanceToggle:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = ""
@@ -137,11 +151,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, .appearanceToggle, .settingsButton]
+        [.flexibleSpace, .timeframeMenu, .appearanceToggle, .settingsButton]
     }
-
+    
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, .space, .appearanceToggle, .settingsButton]
+        [.flexibleSpace, .space, .timeframeMenu, .appearanceToggle, .settingsButton]
     }
 
     private func updateAppearanceButton() {
@@ -174,6 +188,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         settingsController?.showWindow(nil)
         settingsController?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: timeframe picker (v0.7)
+
+    /// Rebuild the toolbar timeframe menu right before it opens: one item per
+    /// option, checkmark on the live value.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === timeframeMenu else { return }
+        menu.removeAllItems()
+        let cur = SettingsStore.shared.settings.graphWindowSeconds
+        for opt in MonitorSettings.timeframeOptions {
+            let mi = NSMenuItem(title: opt.label, action: #selector(pickTimeframe(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.state = opt.seconds == cur ? .on : .off
+            mi.representedObject = NSNumber(value: opt.seconds)
+            menu.addItem(mi)
+        }
+    }
+
+    @objc private func pickTimeframe(_ sender: NSMenuItem) {
+        guard let num = sender.representedObject as? NSNumber else { return }
+        let value = num.doubleValue
+        guard value != SettingsStore.shared.settings.graphWindowSeconds else { return }
+        // Toolbar controls have no Save button: persist immediately. Graphs
+        // read the value live; the settings form reloads when it opens.
+        SettingsStore.shared.update({ $0.graphWindowSeconds = value })
     }
 
     // MARK: status item
@@ -217,31 +257,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
     private func updateStatusTitle(_ s: Sample) {
         guard let button = statusItem?.button else { return }
         let widgets = SettingsStore.shared.settings.widgets
-        func on(_ id: String) -> Bool { widgets.first(where: { $0.id == id })?.menuBar ?? false }
-        var parts: [String] = []
-        if on("cpu"), let c = s.cpu { parts.append("⚡" + String(format: "%3d%%", Int(c.totalPct.rounded()))) }
-        if on("memory"), let m = s.mem { parts.append("▦" + String(format: "%4.0fG", Double(m.usedBytes) / 1e9)) }
-        if on("gpu"), let g = s.gpu {
-            if let u = g.utilPct {
-                parts.append("🎮" + String(format: "%3d%%", Int(u.rounded())))
-            } else {
-                parts.append("🎮" + String(format: "%3.0fG", Double(g.inUseBytes) / 1e9))
+        // v0.6: parts are built in the USER's widget order (the same order the
+        // main window uses) — dragging a row in Settings reorders the status
+        // line too. Ids without an indicator here (System, Processes) or
+        // without data for this sample contribute nothing.
+        func part(for id: String) -> String? {
+            switch id {
+            case "cpu":
+                guard let c = s.cpu else { return nil }
+                return "⚡" + String(format: "%3d%%", Int(c.totalPct.rounded()))
+            case "memory":
+                guard let m = s.mem else { return nil }
+                return "▦" + String(format: "%4.0fG", Double(m.usedBytes) / 1e9)
+            case "gpu":
+                guard let g = s.gpu else { return nil }
+                if let u = g.utilPct {
+                    return "🎮" + String(format: "%3d%%", Int(u.rounded()))
+                }
+                return "🎮" + String(format: "%3.0fG", Double(g.inUseBytes) / 1e9)
+            case "temps":
+                guard let t = s.temp, let v = t.cpuMax ?? t.gpuMax else { return nil }
+                return "🌡" + String(format: "%3d°", Int(v.rounded()))
+            case "power":
+                guard let p = s.power, let w = p.chipWatts else { return nil }
+                return String(format: "%3.0fW", w)
+            case "bandwidth":
+                guard let b = s.bw else { return nil }
+                return "⇅" + String(format: "%6.1fG", b.readGBs + b.writeGBs)
+            case "network":
+                guard let n = s.net else { return nil }
+                return "↓" + rpad(Fmt.compact(n.rxBytesPerSec), 5) + " ↑" + rpad(Fmt.compact(n.txBytesPerSec), 5)
+            case "fans":
+                guard let f = s.fans, !f.isEmpty else { return nil }
+                return "🌀" + f.map { rpad(String(format: "%.0f", $0.currentRPM), 4) }.joined(separator: " ")
+            case "disks":
+                guard let d = s.disk, let r = d.readRate, let w = d.writeRate else { return nil }
+                return "💾" + rpad(Fmt.compact(r), 5) + "↓" + rpad(Fmt.compact(w), 5) + "↑"
+            default:
+                return nil
             }
         }
-        if on("temps"), let t = s.temp, let v = t.cpuMax ?? t.gpuMax { parts.append("🌡" + String(format: "%3d°", Int(v.rounded()))) }
-        if on("power"), let p = s.power, let w = p.chipWatts { parts.append(String(format: "%3.0fW", w)) }
-        if on("bandwidth"), let b = s.bw {
-            parts.append("⇅" + String(format: "%6.1fG", b.readGBs + b.writeGBs))
-        }
-        if on("network"), let n = s.net {
-            parts.append("↓" + rpad(Fmt.compact(n.rxBytesPerSec), 5) + " ↑" + rpad(Fmt.compact(n.txBytesPerSec), 5))
-        }
-        if on("fans"), let f = s.fans, !f.isEmpty {
-            parts.append("🌀" + f.map { rpad(String(format: "%.0f", $0.currentRPM), 4) }.joined(separator: " "))
-        }
-        if on("disks"), let d = s.disk, let r = d.readRate, let w = d.writeRate {
-            parts.append("💾" + rpad(Fmt.compact(r), 5) + "↓" + rpad(Fmt.compact(w), 5) + "↑")
-        }
+        let parts = widgets.filter(\.menuBar).compactMap { part(for: $0.id) }
         button.title = parts.isEmpty ? "—" : parts.joined(separator: " ")
     }
 

@@ -96,9 +96,9 @@ final class MainViewController: NSViewController {
         }
     }
 
-    /// Rebuild the card list from the current settings (visible widgets,
-    /// catalog order). Called on load, after widget-visibility changes and
-    /// when the one/two-column mode flips.
+    /// Rebuild the card list from the current settings (visible widgets, in
+    /// the user's stored order — v0.6 drag-reorder in Settings). Called on
+    /// load, after widget changes and when the one/two-column mode flips.
     private func rebuildWidgets() {
         guard let root = rootStack else { return }
         for v in root.arrangedSubviews {

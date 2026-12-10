@@ -21,16 +21,19 @@ struct Sample {
 // Rolling history for the graphs. Capacity is derived live from the
 // configured timeframe + refresh interval (v0.4) instead of a fixed count.
 final class History {
-    /// Hard memory cap per series: 1 h window at the 0.2 s interval needs
-    /// 18 000 samples; anything beyond this is clamped.
-    static let maxSamples = 20_000
+    /// Hard memory cap per series (v0.7): 6 h at the 0.5 s interval needs
+    /// 43 200 samples; beyond the cap the oldest samples are dropped, so a
+    /// 6 h view at very fast intervals shows as much history as fits.
+    static let maxSamples = 45_000
     static let maxFans = 8
 
-    /// v0.4: samples retained/displayed, read live from Settings so the
-    /// timeframe dropdown affects every graph without a rebuild.
+    /// v0.7: samples RETAINED — derived from the maximum window (6 h), not
+    /// the currently selected timeframe, so switching timeframes never drops
+    /// history and 3 h / 6 h immediately show the stored data. What a graph
+    /// DISPLAYS is still limited to the selected timeframe (GraphView).
     var capacity: Int {
         let sps = max(0.05, SettingsStore.shared.settings.refreshInterval)
-        let want = Int(ceil(SettingsStore.shared.settings.graphWindowSeconds / sps))
+        let want = Int(ceil(MonitorSettings.maxGraphWindow / sps))
         return min(Self.maxSamples, max(8, want))
     }
 

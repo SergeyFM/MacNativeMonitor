@@ -78,6 +78,16 @@ final class MainViewController: NSViewController {
         }
     }
 
+    /// v0.10: description tooltips — small hover bubbles over an indicator's
+    /// text. Applied to every text label of the card so the bubble appears
+    /// wherever the user hovers within it; the graph keeps its own (unused)
+    /// tooltip slot.
+    private func applyToolTip(_ tip: String, to card: NSView) {
+        guard !tip.isEmpty else { return }
+        if let label = card as? NSTextField { label.toolTip = tip }
+        for sub in card.subviews { applyToolTip(tip, to: sub) }
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         updateColumnModeIfNeeded()
@@ -112,7 +122,11 @@ final class MainViewController: NSViewController {
         for cfg in configs {
             guard let w = WidgetRegistry.make(cfg.id) else { continue }
             w.history = history
-            built.append((w, w.makeCard()))
+            let cardView = w.makeCard()
+            // v0.10: the indicator's description shows as a hover tooltip
+            // over its values in the main window.
+            applyToolTip(cfg.desc, to: cardView)
+            built.append((w, cardView))
             widgets.append(w)
         }
 

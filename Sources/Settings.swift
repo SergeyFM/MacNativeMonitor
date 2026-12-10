@@ -108,24 +108,33 @@ struct WidgetConfig: Codable, Equatable {
     var visible: Bool
     /// v0.3: show this metric in the menu-bar status line.
     var menuBar: Bool
+    /// v0.10: short human-readable description, editable through the ⓘ button
+    /// in Settings. Shown as a hover tooltip over the indicator's values in
+    /// the main window. Files written before this field existed fall back to
+    /// the catalog default on decode, so existing installs get useful
+    /// descriptions immediately.
+    var desc: String
 
-    enum CodingKeys: String, CodingKey { case id, title, visible, menuBar }
+    enum CodingKeys: String, CodingKey { case id, title, visible, menuBar, desc }
 
-    init(id: String, title: String, visible: Bool, menuBar: Bool = false) {
+    init(id: String, title: String, visible: Bool, menuBar: Bool = false, desc: String = "") {
         self.id = id
         self.title = title
         self.visible = visible
         self.menuBar = menuBar
+        self.desc = desc
     }
 
     // Tolerant decode: v0.2 files have no `menuBar` key — fall back to the
     // catalog default for that widget instead of failing the whole file.
+    // v0.10: same for `desc` (id decodes first, so its default is available).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         title = try c.decode(String.self, forKey: .title)
         visible = try c.decodeIfPresent(Bool.self, forKey: .visible) ?? true
         menuBar = try c.decodeIfPresent(Bool.self, forKey: .menuBar) ?? WidgetCatalog.defaultMenuBar(for: id)
+        desc = try c.decodeIfPresent(String.self, forKey: .desc) ?? WidgetCatalog.defaultDesc(for: id)
     }
 }
 
@@ -136,18 +145,20 @@ enum WidgetCatalog {
     /// `menuBarCapable` is false for widgets that cannot be represented in
     /// the menu bar at all (the System summary, the Processes list) — the
     /// Settings form hides their "Status bar" checkbox entirely (v0.5).
-    static let all: [(id: String, title: String, menuBarDefault: Bool, menuBarCapable: Bool)] = [
-        ("system", "System", false, false),
-        ("cpu", "CPU", true, true),
-        ("memory", "Memory", true, true),
-        ("gpu", "GPU", false, true),
-        ("temps", "Temperatures", true, true),
-        ("fans", "Fans", false, true),
-        ("power", "Power", true, true),
-        ("bandwidth", "Memory Bandwidth", false, true),
-        ("disks", "Disks", false, true),
-        ("network", "Network", false, true),
-        ("processes", "Processes", false, false),
+    /// v0.10: `descDefault` is the indicator's default description — shown as
+    /// a hover tooltip in the main window and editable via the Settings ⓘ.
+    static let all: [(id: String, title: String, menuBarDefault: Bool, menuBarCapable: Bool, descDefault: String)] = [
+        ("system", "System", false, false, "Chip, core count, macOS version, RAM, uptime and thermal state."),
+        ("cpu", "CPU", true, true, "Overall CPU load, per-core activity and load history."),
+        ("memory", "Memory", true, true, "RAM used, wired, compressed, swap and memory pressure."),
+        ("gpu", "GPU", false, true, "GPU utilization and video memory in use / allocated."),
+        ("temps", "Temperatures", true, true, "CPU and GPU die temperatures from thermal sensors."),
+        ("fans", "Fans", false, true, "Fan speeds in RPM read from the SMC."),
+        ("power", "Power", true, true, "Power draw in watts: chip total, CPU/GPU rails and wall input."),
+        ("bandwidth", "Memory Bandwidth", false, true, "DRAM read/write traffic (memory bandwidth) in GB/s."),
+        ("disks", "Disks", false, true, "Disk space used, read/write I/O rates and SSD temperature."),
+        ("network", "Network", false, true, "Network receive/transmit rates and totals since launch."),
+        ("processes", "Processes", false, false, "Top processes by CPU and memory usage."),
     ]
 
     static func isMenuBarCapable(_ id: String) -> Bool {
@@ -155,7 +166,7 @@ enum WidgetCatalog {
     }
 
     static func defaultWidgets() -> [WidgetConfig] {
-        all.map { WidgetConfig(id: $0.id, title: $0.title, visible: true, menuBar: $0.menuBarDefault) }
+        all.map { WidgetConfig(id: $0.id, title: $0.title, visible: true, menuBar: $0.menuBarDefault, desc: $0.descDefault) }
     }
 
     static func title(for id: String) -> String {
@@ -165,12 +176,21 @@ enum WidgetCatalog {
     static func defaultMenuBar(for id: String) -> Bool {
         all.first(where: { $0.id == id })?.menuBarDefault ?? false
     }
+
+    /// v0.10: default description for an indicator. Used when a config file
+    /// predates the desc field, or when a catalog widget is freshly added —
+    /// so descriptions are useful everywhere, not just after a manual edit.
+    static func defaultDesc(for id: String) -> String {
+        all.first(where: { $0.id == id })?.descDefault ?? ""
+    }
 }
 
 // MARK: - Settings document
 
 struct MonitorSettings: Codable, Equatable {
-    static let currentSchemaVersion = 4
+    /// v0.10 (5): per-widget `desc` field — read tolerantly, so files from
+    /// older versions load unchanged and gain catalog-default descriptions.
+    static let currentSchemaVersion = 5
 
     var schemaVersion = MonitorSettings.currentSchemaVersion
     /// "system" | "dark" | "light"
@@ -238,7 +258,7 @@ struct MonitorSettings: Codable, Equatable {
         known.subtract(widgets.map(\.id))
         for entry in WidgetCatalog.all where known.contains(entry.id) {
             widgets.append(WidgetConfig(id: entry.id, title: entry.title, visible: true,
-                                        menuBar: entry.menuBarDefault))
+                                        menuBar: entry.menuBarDefault, desc: entry.descDefault))
         }
     }
 

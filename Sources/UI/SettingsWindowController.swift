@@ -116,7 +116,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             "\"Visible\" shows the card in the main window · \"Status bar\" adds a compact\n" +
             "indicator for that metric to the menu-bar status line.\n" +
             "Drag a row (⠿ handle or row background) to reorder — the main window\n" +
-            "and the status bar follow the new order.", maxLines: 0))
+            "and the status bar follow the new order.\n" +
+            "ⓘ edits an indicator's description — it shows as a tooltip when you\n" +
+            "hover its values in the main window.", maxLines: 0))
         // v0.6: rows are draggable and built in the STORED order (what the
         // user last saved / Cancel reverted to), not catalog order.
         let catalogEntries = Dictionary(uniqueKeysWithValues: WidgetCatalog.all.map { ($0.id, $0) })
@@ -144,10 +146,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             check.tag = 0
             check.identifier = NSUserInterfaceItemIdentifier(entry.id)
             widgetChecks[entry.id] = check
+            // v0.10: ⓘ — small editor for this indicator's description, which
+            // shows as a hover tooltip over its values in the main window.
+            // WidgetRowView.hitTest lets buttons keep their own clicks, so
+            // this doesn't fight the row drag.
+            let infoImage = NSImage(systemSymbolName: "info.circle",
+                                    accessibilityDescription: "Describe")
+            infoImage?.size = NSSize(width: 13, height: 13)
+            let infoButton = NSButton(image: infoImage ?? NSImage(),
+                                      target: self, action: #selector(editDescription(_:)))
+            infoButton.isBordered = false
+            infoButton.contentTintColor = .secondaryLabelColor
+            infoButton.toolTip = "Edit description…"
+            infoButton.identifier = NSUserInterfaceItemIdentifier(entry.id)
+            row.addArrangedSubview(check)
+            row.addArrangedSubview(infoButton)
             let spacer = NSView()
             spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
             spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            row.addArrangedSubview(check)
             row.addArrangedSubview(spacer)
             // v0.5: only widgets that can actually be represented in the menu
             // bar get a "Status bar" checkbox (the System summary and the
@@ -424,7 +440,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                          visible: widgetChecks[entry.id]?.state == .on,
                          menuBar: WidgetCatalog.isMenuBarCapable(entry.id)
                              ? (menuBarChecks[entry.id]?.state == .on)
-                             : (prevMenuBar[entry.id] ?? false)))
+                             : (prevMenuBar[entry.id] ?? false),
+                         desc: entry.descDefault))
         }
         s.widgets = orderedWidgets
         for (k, f) in stringFields {
@@ -722,6 +739,36 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             }
         }
         return false
+    }
+
+    /// v0.10: small editor for an indicator's description. The text shows as
+    /// a hover tooltip over the indicator's values in the main window. Like
+    /// every other edit it goes into the live settings — Save to keep.
+    @objc private func editDescription(_ sender: NSButton) {
+        guard let window, let id = sender.identifier?.rawValue, !id.isEmpty else { return }
+        let cfg = store.settings.widgets.first(where: { $0.id == id })
+        let current = cfg?.desc ?? WidgetCatalog.defaultDesc(for: id)
+        let title = cfg?.title ?? WidgetCatalog.title(for: id)
+
+        let alert = NSAlert()
+        alert.messageText = "Describe \"\(title)\""
+        alert.informativeText = ("Short text shown as a tooltip when hovering this indicator's\n"
+            + "values in the main window. Leave empty for no tooltip.")
+        let field = NSTextField(string: current)
+        field.frame = NSRect(x: 0, y: 0, width: 340, height: 22)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.store.apply({ s in
+                guard let i = s.widgets.firstIndex(where: { $0.id == id }) else { return }
+                s.widgets[i].desc = String(text.prefix(140))
+            }, widgetsChanged: true) // main window re-reads the text when it rebuilds
+            self.flash(status: "Description updated — Save to keep")
+        }
     }
 
     /// Brief status hint in the window title (no modal interruption).

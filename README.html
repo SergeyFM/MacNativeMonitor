@@ -41,6 +41,7 @@ just pure AppKit and the same private Apple frameworks the big third-party
 monitors use, compiled with a single <code>swiftc</code> command.</p>
 <p><img alt="Main window" src="screenshots/main-window.png" /></p>
 <p><img alt="Menu-bar status item" src="screenshots/menubar-item.png" /></p>
+<p><img alt="Status-item right-click menu" src="screenshots/status-menu.png" /></p>
 <h2>What it is for</h2>
 <p>Activity Monitor tells you <em>which app</em> is busy. Mac Native Monitor tells you
 <em>what the hardware is doing</em>: how hard the CPU and GPU work, how much power the
@@ -49,7 +50,7 @@ run, whether the fans are keeping up, and how much network and disk traffic
 flows — sampled every second, drawn as live graphs, and exportable as a single
 settings file. Everything works without sudo because every metric comes from a
 sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of each one).</p>
-<h2>Features (v0.5)</h2>
+<h2>Features (v0.11)</h2>
 <table>
 <thead>
 <tr>
@@ -71,8 +72,8 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 <tr>
 <td>Memory</td>
-<td>used/wired/compressed/purgeable, swap, memory pressure, live graph</td>
-<td><code>host_statistics64</code>, <code>sysctl vm.*</code></td>
+<td>used/wired/compressed/purgeable, <strong>pressure bar with Normal/Warning/Critical state</strong>, compressed + swap-used rows, live graph</td>
+<td><code>host_statistics64</code>, <code>sysctl vm.*</code>, <code>kern.memorystatus_*</code></td>
 </tr>
 <tr>
 <td>GPU</td>
@@ -91,7 +92,7 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 <tr>
 <td>Power</td>
-<td>chip/CPU/GPU/DRAM/DCS/ANE/GPU-SRAM watts <strong>+ wall/adapter input power</strong>, multi-rail graph</td>
+<td><strong>total system draw as the headline (SMC <code>PDTR</code>)</strong> + chip/CPU/GPU/DRAM/DCS/ANE/GPU-SRAM watts, multi-rail graph with a teal Total series</td>
 <td>IOReport "Energy Model" deltas, AppleSMC (<code>PDTR</code>)</td>
 </tr>
 <tr>
@@ -101,8 +102,8 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 <tr>
 <td>Disks</td>
-<td>per-volume capacity + read/write rates overlaid on one graph</td>
-<td><code>statfs</code>, IOBlockStorageDriver statistics</td>
+<td><strong>what fills the boot volume — a segmented APFS bar (Data/System/VM/Preboot/Recovery/Update) with a size legend</strong>, per-volume capacity, read/write rates overlaid on one graph</td>
+<td><code>diskutil apfs list -plist</code> (sudoless), <code>statfs</code>, IOBlockStorageDriver statistics</td>
 </tr>
 <tr>
 <td>Network</td>
@@ -116,32 +117,27 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 </tbody>
 </table>
-<p>What's new since v0.4:</p>
+<p>What's new since v0.10:</p>
 <ul>
-<li><strong>Grafana-style hover crosshair</strong> — moving the mouse over any graph draws
-  a vertical guide at the cursor with a marker dot and a <strong>value chip</strong>
-  showing what each series reads at that exact time; the crosshair sits
-  above lines and legends and disappears on exit.</li>
-<li><strong>Four new indicators</strong> — <strong>wall/adapter input power</strong> (SMC <code>PDTR</code>, the
-  total system draw including conversion losses — reads higher than the chip
-  rails), <strong>SSD (NAND) temperature</strong> (captured from the storage sensors that
-  used to be excluded, shown on the Disks card), <strong>thermal pressure state</strong>
-  (nominal/fair/serious/critical from <code>ProcessInfo</code>, shown on the System
-  card), and <strong>memory bandwidth</strong> (read/write GB/s over all 255 AMC
-  channels, in its own widget and status-bar segment).</li>
-<li><strong>Status bar, fixed geometry</strong> — all fans are listed with <strong>full RPM
-  numbers</strong> (no <code>K</code> abbreviation), and every field is a constant-width
-  monospaced slot, so the menu-bar item no longer changes length as values
-  tick. The per-widget <em>Status bar</em> checkbox now only appears for widgets
-  that can actually render in the menu bar (System and Processes cannot).</li>
-<li><strong>Power card shows its numbers</strong> — the card header carries the chip watt
-  value and the detail line lists every rail plus the wall-power reading.</li>
-<li><strong>Bigger, clearer graphs</strong> — every graph is <strong>50 % taller</strong> (56 → 84 pt),
-  and the CPU per-core bars now carry their percentage digits underneath.</li>
-<li><strong>Settings polish</strong> — 20 pt padding between the content and the window
-  edges; settings files from older versions keep loading (a tolerant decoder
-  fills in keys added since — schema version 4); new rows for the SSD
-  temperature patterns and the wall-power SMC key.</li>
+<li><strong>Memory pressure, compressed and swap — as first-class rows</strong> — the Memory
+  card now carries a pressure bar whose fill is the available-memory fraction
+  (<code>kern.memorystatus_level</code>) and whose color follows the Activity Monitor
+  state signal (<code>kern.memorystatus_vm_pressure_level</code>: Normal / Warning /
+  Critical), plus Compressed and Swap-used readouts.</li>
+<li><strong>Disks: what actually fills the disk</strong> — not another graph: a segmented
+  horizontal indicator of the boot APFS container (Data / System / VM /
+  Preboot / Recovery / Update, each in its own color) with a size legend,
+  refreshed every 60 s via sudoless <code>diskutil apfs list -plist</code>. Small
+  mounted volumes (disk images, helpers) get their own bars.</li>
+<li><strong>Click-to-open status item</strong> — a left click on the menu-bar readout opens
+  (or re-focuses) the main window; a right click pops a small
+  Settings… / About / Quit menu. The old Show/Hide item is gone.</li>
+<li><strong>Whole-system power draw</strong> — the Power card headline now leads with the
+  total system draw from SMC <code>PDTR</code> ("Total 30.7 W · Chip 10.6 W") and the
+  graph gains a teal <strong>Total</strong> series next to the per-rail ones.</li>
+<li><strong>Fixes</strong> — closing the main window and reopening it via the status item no
+  longer crashes (the window had been released on close); the disk legend
+  wraps onto two lines instead of truncating.</li>
 </ul>
 <p><img alt="Settings window" src="screenshots/settings.png" /></p>
 <h2>Build &amp; run</h2>
@@ -154,7 +150,9 @@ open build/MacNativeMonitor.app
 <pre><code class="language-bash">./build/MacNativeMonitor.app/Contents/MacOS/MacNativeMonitor --selftest
 </code></pre>
 <p>The app has no icon-less daemon: it runs as a regular windowed app plus a
-menu-bar status item. Configuration lives in
+menu-bar status item — a left click on the item opens or re-focuses the
+window, a right click shows a small Settings… / About / Quit menu.
+Configuration lives in
 <code>~/Library/Application Support/MacNativeMonitor/settings.json</code> and can be
 exported/imported as a single JSON file (Settings ▸ Export…/Import…). The file
 carries sensor addresses and keys — temperature sensor-name patterns, fan SMC
@@ -199,6 +197,10 @@ model can be shipped to another.</p>
 <li>[x] v0.3 — graphs for every metric with axes/grid/legend, multi-series overlays (fans, net, disks, power rails), GPU utilization graph, persisted window size, per-widget menu-bar indicators, icon-only toolbar</li>
 <li>[x] v0.4 — two-column layout at wide widths, graph timeframe dropdown, smooth 30 Hz graph scrolling, 10 s-average process list (5 s refresh), Save-only persistence with unsaved-changes prompt, immediate-effect controls, generated app icon</li>
 <li>[x] v0.5 — Grafana-style hover crosshair with value chips, wall power (SMC <code>PDTR</code>) + SSD temperature + thermal-pressure state + memory-bandwidth indicators, full-fan status-bar readout with fixed-width fields, graphs 50 % taller, per-core digits, settings padding + tolerant decoding (schema 4)</li>
+<li>[x] v0.8 — Settings drag-reorder for widgets (applies live, Save to keep), crosshair synchronized across all graphs, 3 h / 6 h timeframes with retained history + decimation, toolbar controls persist immediately</li>
+<li>[x] v0.9 — status line: icons flush against values, CPU icon, Power indicator</li>
+<li>[x] v0.10 — editable indicator descriptions: ⓘ editor per widget row in Settings, persisted per widget (schema 5), shown as hover tooltips in the main window</li>
+<li>[x] v0.11 — memory pressure/compressed/swap rows, segmented disk-space indicator with legend, click-to-open status item with right-click menu, total system power draw + Total graph series</li>
 <li>[ ] next — CPU P/E cluster grouping + per-cluster frequency, GPU frequency, battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases</li>
 </ul>
 <h2>Credits / prior art</h2>

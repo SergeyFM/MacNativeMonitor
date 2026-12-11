@@ -12,7 +12,12 @@ struct MemorySample {
     let swapUsedBytes: UInt64
     let swapTotalBytes: UInt64
     /// kern.memorystatus_level (0...100; higher = more headroom). nil = unreadable.
+    /// v0.11 note: weak pressure gauge (XNU counts active pages as available,
+    /// ±5 hysteresis) — fine as "available %", NOT as the pressure state.
     let statusLevel: UInt32?
+    /// v0.11: kern.memorystatus_vm_pressure_level — 1 = NORMAL, 2 = WARN,
+    /// 4 = CRITICAL; the exact signal behind Activity Monitor's green/yellow/red.
+    let pressureLevel: UInt32?
 
     var usedPct: Double {
         totalBytes > 0 ? Double(usedBytes) / Double(totalBytes) * 100 : 0
@@ -48,7 +53,8 @@ final class MemorySampler {
                             wiredBytes: pages(stats.wire_count),
                             compressedBytes: pages(stats.compressor_page_count),
                             swapUsedBytes: swapUsed, swapTotalBytes: swapTotal,
-                            statusLevel: SystemInfo.sysctlU32("kern.memorystatus_level"))
+                            statusLevel: SystemInfo.sysctlU32("kern.memorystatus_level"),
+                            pressureLevel: SystemInfo.sysctlU32("kern.memorystatus_vm_pressure_level"))
     }
 
     /// vm.swapusage → (used, total). xsw_usage layout is verified against

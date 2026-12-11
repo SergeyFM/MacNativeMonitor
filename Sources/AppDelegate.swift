@@ -47,6 +47,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         window.minSize = NSSize(width: MonitorSettings.minWindowWidth,
                                 height: MonitorSettings.minWindowHeight)
         window.isRestorable = false // settings live in settings.json, not window state
+        // Our `window` property is the sole owner: if AppKit released it on close
+        // (the default), the property would dangle and the status-item reopen
+        // (makeKeyAndOrderFront) would crash. Keep the object alive.
+        window.isReleasedWhenClosed = false
         window.delegate = self      // resize → saveWindowSize (debounced)
 
         let toolbar = NSToolbar(identifier: "MainToolbar")
@@ -226,19 +230,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
             // padding spaces) has the same width, so fixed character counts
             // per status part keep the menu-bar item a constant length.
             button.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .regular)
+            // v0.11: NO menu attached. Left click opens the main window
+            // directly; right click pops the small menu (statusItemClicked).
+            button.target = self
+            button.action = #selector(statusItemClicked)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
+        statusItem = item
+    }
+
+    @objc private func statusItemClicked() {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            showStatusMenu()
+        } else {
+            showMainWindow()
+        }
+    }
+
+    /// v0.11: right-click menu. The old "Show / Hide Window" item is gone (a
+    /// left click opens the window now); Settings/About/Quit stay reachable.
+    private func showStatusMenu() {
+        guard let button = statusItem?.button else { return }
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "Show / Hide Window", action: #selector(toggleWindow), keyEquivalent: ""))
-        menu.items.last?.target = self
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
         menu.items.last?.target = self
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "About Mac Native Monitor", action: #selector(showAbout), keyEquivalent: ""))
         menu.items.last?.target = self
         menu.addItem(.separator())
+        // Quit keeps target nil → the responder chain delivers it to NSApp.
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        item.menu = menu
-        statusItem = item
+        // Pop up just below the status button. Unflipped views (the default
+        // for the status button) grow y upward, so "below" is y < 0; flipped
+        // views would need y > height. isFlipped picks the right side.
+        let pt = button.isFlipped
+            ? NSPoint(x: 0, y: button.bounds.height + 2)
+            : NSPoint(x: 0, y: -2)
+        menu.popUp(positioning: nil, at: pt, in: button)
+    }
+
+    /// v0.11: left click on the status item brings the main window up —
+    /// opened, or already open → key + front + app activated ("appears").
+    private func showMainWindow() {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// v0.3: the status line is assembled from the per-widget "Status bar"
@@ -311,15 +346,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
     }
 
     // MARK: actions
-
-    @objc private func toggleWindow() {
-        if window.isVisible {
-            window.orderOut(nil)
-        } else {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-        }
-    }
 
     @objc private func showAbout() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"

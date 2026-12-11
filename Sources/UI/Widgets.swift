@@ -82,6 +82,22 @@ enum WidgetUI {
         return l
     }
 
+    /// Small secondary text row that wraps onto up to two lines instead of
+    /// truncating. The DISKS segment legend (6 chips × name+size ≈ 105 chars)
+    /// exceeds one card-width line at 10 pt and must stay fully readable.
+    static func smallRowWrapped(_ parent: NSStackView, text: String = "—") -> NSTextField {
+        let l = NSTextField(labelWithString: text)
+        l.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        l.textColor = .secondaryLabelColor
+        l.usesSingleLineMode = false
+        l.lineBreakMode = .byWordWrapping
+        l.maximumNumberOfLines = 2
+        l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        l.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        parent.addArrangedSubview(l)
+        return l
+    }
+
     static func graph(_ parent: NSStackView, height: CGFloat,
                       fixedMax: Double? = nil) -> GraphView {
         let g = GraphView(fixedMax: fixedMax)
@@ -89,6 +105,18 @@ enum WidgetUI {
         g.heightAnchor.constraint(equalToConstant: height).isActive = true
         parent.addArrangedSubview(g)
         return g
+    }
+
+    /// v0.11: BarView row for a vertical stack — fixed height, low horizontal
+    /// hugging so NSStackView stretches it to the stack's width (the same
+    /// trick valueRow/smallRow rely on).
+    static func bar(_ parent: NSStackView, height: CGFloat = 10) -> BarView {
+        let b = BarView()
+        b.translatesAutoresizingMaskIntoConstraints = false
+        b.heightAnchor.constraint(equalToConstant: height).isActive = true
+        b.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        parent.addArrangedSubview(b)
+        return b
     }
 
     static func spacer(height: CGFloat = 8) -> NSView {
@@ -133,6 +161,45 @@ enum FanPalette {
     static let colors: [NSColor] = [.systemBlue, .systemOrange, .systemPurple, .systemTeal,
                                     .systemPink, .systemYellow, .systemGreen, .systemRed]
     static func color(_ index: Int) -> NSColor { colors[index % colors.count] }
+}
+
+/// v0.11: horizontal capacity/pressure bar (NOT a graph — the user asked for
+/// a plain indicator that shows what fills it). Rounded track + colored
+/// segments, each `frac` of the full width, clipped to the track. The Memory
+/// card uses it for the pressure row; the Disks card uses it for per-volume
+/// capacity with one segment per APFS volume.
+final class BarView: NSView {
+    var segs: [(frac: Double, color: NSColor)] = [] {
+        didSet { needsDisplay = true }
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let h = bounds.height
+        guard h > 1, bounds.width > 1 else { return }
+        let track = NSBezierPath(roundedRect: bounds, xRadius: h / 2, yRadius: h / 2)
+        NSColor.quaternaryLabelColor.setFill()
+        track.fill()
+        guard !segs.isEmpty else { return }
+        NSGraphicsContext.saveGraphicsState()
+        track.addClip()
+        var x: CGFloat = 0
+        for (i, s) in segs.enumerated() {
+            let w = CGFloat(max(0, min(1, s.frac))) * bounds.width
+            if w > 0 {
+                // +0.5 pt overlap: adjacent segments would otherwise show an
+                // antialiasing hairline at the seam; the next segment paints
+                // over the overlap, so the visible result is seamless.
+                let rect = NSRect(x: x, y: 0,
+                                  width: w + (i < segs.count - 1 ? 0.5 : 0), height: h)
+                s.color.setFill()
+                NSBezierPath(rect: rect).fill()
+            }
+            x += w
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
 }
 
 // MARK: - Widgets
@@ -199,12 +266,46 @@ final class MemoryWidget: MonitorWidget {
     private var graph: GraphView!
     private var value: NSTextField!
     private var detail: NSTextField!
+    // v0.11: dedicated rows for the "add Memory Pressure, Compressed, Swap
+    // Used" request — a horizontal pressure indicator row and a Swap row.
+    private var pressureRow: NSStackView!
+    private var pressureBar: BarView!
+    private var pressureState: NSTextField!
+    private var swapRow: NSTextField!
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
         value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         graph = WidgetUI.graph(box, height: 84, fixedMax: 100)
+        // v0.11: [Pressure] [bar] [state]. Bar fill = available-memory
+        // fraction (kern.memorystatus_level, XNU's "available %" gauge);
+        // color + state text = kern.memorystatus_vm_pressure_level
+        // (1 Normal / 2 Warning / 4 Critical — the Activity Monitor signal).
+        pressureRow = NSStackView()
+        pressureRow.orientation = .horizontal
+        pressureRow.spacing = 6
+        pressureRow.translatesAutoresizingMaskIntoConstraints = false
+        let label = NSTextField(labelWithString: "Pressure")
+        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        label.textColor = .secondaryLabelColor
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        pressureBar = BarView()
+        pressureBar.translatesAutoresizingMaskIntoConstraints = false
+        pressureBar.heightAnchor.constraint(equalToConstant: 10).isActive = true
+        pressureBar.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        pressureState = NSTextField(labelWithString: "—")
+        pressureState.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        pressureState.setContentHuggingPriority(.required, for: .horizontal)
+        pressureRow.addArrangedSubview(label)
+        pressureRow.addArrangedSubview(pressureBar)
+        pressureRow.addArrangedSubview(pressureState)
+        box.addArrangedSubview(pressureRow)
+        // Pin AFTER insertion: repinWidths activates constraints, and the two
+        // views must share a common ancestor by then (NSGenericException
+        // otherwise, swallowed by AppKit and silently truncating launch).
+        WidgetUI.repinWidths(pressureRow, in: box)
         detail = WidgetUI.smallRow(box)
+        swapRow = WidgetUI.smallRow(box)
         return card
     }
 
@@ -212,16 +313,40 @@ final class MemoryWidget: MonitorWidget {
         if let m = s.mem {
             value.stringValue = String(format: "Used %.1f / %.0f GB (%.1f%%)",
                                           Double(m.usedBytes) / 1e9, Double(m.totalBytes) / 1e9, m.usedPct)
-            var txt = String(format: "Wired %.1f GB · Compressed %.1f GB",
-                                Double(m.wiredBytes) / 1e9, Double(m.compressedBytes) / 1e9)
+            detail.stringValue = String(format: "Wired %.1f GB · Compressed %.1f GB",
+                                        Double(m.wiredBytes) / 1e9, Double(m.compressedBytes) / 1e9)
+            // v0.11: dedicated Swap Used row (hidden when no swap is configured).
             if m.swapTotalBytes > 0 {
-                txt += String(format: " · Swap %.1f/%.1f GB",
-                                 Double(m.swapUsedBytes) / 1e9, Double(m.swapTotalBytes) / 1e9)
+                swapRow.isHidden = false
+                swapRow.stringValue = String(format: "Swap used %.1f / %.1f GB",
+                                             Double(m.swapUsedBytes) / 1e9, Double(m.swapTotalBytes) / 1e9)
+            } else {
+                swapRow.isHidden = true
             }
-            if let lvl = m.statusLevel {
-                txt += String(format: " · Pressure %.0f%%", Double(lvl) / 100)
+            // v0.11: pressure indicator row (state from the sysctl; bar fill
+            // = available %). Hidden only if the sysctls are unavailable.
+            if let lvl = m.pressureLevel {
+                pressureRow.isHidden = false
+                let state: String
+                let color: NSColor
+                switch lvl {
+                case 1:
+                    state = "Normal"; color = .systemGreen
+                case 2:
+                    state = "Warning"; color = .systemYellow
+                default:
+                    state = "Critical"; color = .systemRed   // 4, and anything above
+                }
+                pressureState.stringValue = state
+                pressureState.textColor = color
+                let avail = Double(m.statusLevel ?? 0) / 100
+                pressureBar.segs = [(frac: max(0, min(1, avail)), color: color)]
+                pressureBar.toolTip = String(format:
+                    "Memory pressure: %@ (kern.memorystatus_vm_pressure_level)\nBar fill = available memory: %.0f%% (kern.memorystatus_level)",
+                    state, avail * 100)
+            } else {
+                pressureRow.isHidden = true
             }
-            detail.stringValue = txt
         }
         graph.setSeries([
             .init(name: "RAM", color: .systemBlue, values: history?.memPct ?? [],
@@ -367,16 +492,23 @@ final class PowerWidget: MonitorWidget {
 
     func apply(_ s: Sample) {
         if let p = s.power {
-            // v0.5: short headline number first (chip aggregate, or the sum
-            // of live rails when the aggregate channel is missing).
-            if let w = p.chipWatts {
-                value.stringValue = String(format: "Chip %.1f W", w)
+            // v0.11: headline leads with TOTAL system draw (SMC PDTR — wall
+            // power, higher than the chip rails because it includes
+            // conversion losses); the chip aggregate follows when available
+            // (sum of live rails when the aggregate channel is missing).
+            let chipVal: Double
+            if let c = p.chipWatts { chipVal = c }
+            else { chipVal = [p.cpuWatts, p.gpuWatts, p.aneWatts, p.ramWatts,
+                              p.dcsWatts, p.gpuSramWatts].compactMap { $0 }.reduce(0, +) }
+            if let wall = p.dcInWatts {
+                value.stringValue = chipVal > 0.005
+                    ? String(format: "Total %.1f W · Chip %.1f W", wall, chipVal)
+                    : String(format: "Total %.1f W", wall)
             } else {
-                let sum = [p.cpuWatts, p.gpuWatts, p.aneWatts, p.ramWatts,
-                           p.dcsWatts, p.gpuSramWatts].compactMap { $0 }.reduce(0, +)
-                value.stringValue = sum > 0.005 ? String(format: "Chip %.1f W", sum) : "—"
+                value.stringValue = chipVal > 0.005 ? String(format: "Chip %.1f W", chipVal) : "—"
             }
-            // Per-rail breakdown on the dynamic detail row.
+            // Per-rail breakdown on the dynamic detail row. v0.11: the Wall
+            // figure moved into the headline (it is the Total now).
             var rails: [String] = []
             if let v = p.cpuWatts { rails.append(String(format: "CPU %.1f", v)) }
             if let v = p.gpuWatts { rails.append(String(format: "GPU %.1f", v)) }
@@ -385,9 +517,6 @@ final class PowerWidget: MonitorWidget {
             if let v = p.aneWatts, v > 0.005 { rails.append(String(format: "ANE %.1f", v)) }
             if let v = p.gpuSramWatts, v > 0.005 { rails.append(String(format: "GPU SRAM %.1f", v)) }
             rails.append(String(format: "[%d ch]", p.channelCount))
-            // v0.5: wall/adapter input power (SMC PDTR) — total system draw,
-            // higher than the chip rails because it includes conversion losses.
-            if let w = p.dcInWatts { rails.append(String(format: "Wall %.1f", w)) }
             detail.stringValue = rails.joined(separator: " · ")
         }
         // Only plot rails that have produced readings (a dead channel does
@@ -400,6 +529,8 @@ final class PowerWidget: MonitorWidget {
                 : nil
         }
         var series: [GraphView.Series] = []
+        // v0.11: "Total" = whole-Mac wall draw (SMC PDTR) as its own series.
+        if let x = live("Total", .systemTeal, history?.wallWatts ?? []) { series.append(x) }
         if let x = live("Chip", .systemYellow, history?.chipWatts ?? []) { series.append(x) }
         if let x = live("CPU", .systemGreen, history?.cpuWatts ?? []) { series.append(x) }
         if let x = live("GPU", .systemPurple, history?.gpuWatts ?? []) { series.append(x) }
@@ -412,12 +543,28 @@ final class DiskWidget: MonitorWidget {
     let title = "Disks"
     var history: History?
     private var value: NSTextField!
+    private var barsBox: NSStackView!
     private var graph: GraphView!
     private var io: NSTextField!
+    // v0.11: the capacity bars are rebuilt only when the volume set changes
+    // (the user mounts/unmounts disk images frequently); otherwise the
+    // existing bars refresh in place, looked up by mount point.
+    private var builtSignature = ""
+    private var barsByMount: [String: BarView] = [:]
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
         value = WidgetUI.valueRow(box)
+        // v0.11: per-volume horizontal capacity indicators (NOT a graph —
+        // the user asked for a plain "how much space" bar that shows what
+        // fills it). The boot container gets one colored segment per APFS
+        // volume; any other volume gets a single used-fraction block.
+        barsBox = NSStackView()
+        barsBox.orientation = .vertical
+        barsBox.alignment = .width
+        barsBox.spacing = 3
+        barsBox.translatesAutoresizingMaskIntoConstraints = false
+        box.addArrangedSubview(barsBox)
         // v0.3: read + write overlaid on one graph (green/orange).
         graph = WidgetUI.graph(box, height: 72)
         io = WidgetUI.smallRow(box)
@@ -433,6 +580,7 @@ final class DiskWidget: MonitorWidget {
                            Double(v.total - v.available) / 1e9, Double(v.total) / 1e9, v.usedPct)
                 }.joined(separator: " · ")
             }
+            rebuildBarsIfNeeded(d.volumes)
             if let r = d.readRate, let w = d.writeRate {
                 ioParts.append(String(format: "I/O  ↓ read %@ · ↑ write %@", Fmt.rate(r), Fmt.rate(w)))
             }
@@ -449,6 +597,93 @@ final class DiskWidget: MonitorWidget {
             .init(name: "Write", color: .systemOrange, values: history?.diskWrite ?? [],
                   format: Fmt.rate, axisFormat: Fmt.compact),
         ])
+    }
+
+    // MARK: v0.11 — horizontal capacity indicators
+
+    /// Rebuild the bar rows only when the volume set changed (mount/unmount,
+    /// resize, or the apfs cache producing a new breakdown); otherwise just
+    /// refresh the existing bars' segment fractions in place.
+    private func rebuildBarsIfNeeded(_ vols: [VolumeGroup]) {
+        let signature = vols.map { v in
+            v.mountPoint + "|" + v.name + "|" + String(v.total) + "|" + String(v.available) + "|"
+                + v.segments.map { "\($0.name):\($0.bytes)" }.joined(separator: ",")
+        }.joined(separator: " ;; ")
+        if signature == builtSignature {
+            for v in vols {
+                if let bar = barsByMount[v.mountPoint] {
+                    setBarSegments(bar, for: v)
+                }
+            }
+            return
+        }
+        builtSignature = signature
+        barsByMount.removeAll()
+        for sub in barsBox.arrangedSubviews {
+            barsBox.removeArrangedSubview(sub)
+            sub.removeFromSuperview()
+        }
+        for v in vols {
+            let bar = WidgetUI.bar(barsBox)
+            // forceWidths ran before the first sample (barsBox was empty
+            // then), so pin the dynamic rows to the stack's edges manually.
+            WidgetUI.repinWidths(bar, in: barsBox)
+            bar.toolTip = String(format: "%@ (%@): %@ used of %@ (%.0f%%)",
+                                 v.name, v.mountPoint,
+                                 Fmt.bytes(Double(v.usedBytes)), Fmt.bytes(Double(v.total)), v.usedPct)
+            setBarSegments(bar, for: v)
+            barsByMount[v.mountPoint] = bar
+            if v.segments.count >= 2 {
+                let legend = WidgetUI.smallRowWrapped(barsBox)
+                WidgetUI.repinWidths(legend, in: barsBox)
+                legend.attributedStringValue = legendText(v.segments)
+            }
+        }
+    }
+
+    /// Boot container with a volume breakdown → one colored segment per APFS
+    /// volume (its share of the container's TOTAL — the free space is the
+    /// empty part of the track); any other volume → a single block covering
+    /// its used fraction.
+    private func setBarSegments(_ bar: BarView, for v: VolumeGroup) {
+        let total = Double(max(1, v.total))
+        if v.segments.count >= 2 {
+            bar.segs = v.segments.map { (frac: Double($0.bytes) / total, color: Self.segmentColor($0.name)) }
+        } else {
+            bar.segs = [(frac: Double(v.usedBytes) / total, color: .systemBlue)]
+        }
+    }
+
+    /// Stable color per APFS volume role — the legend chips reuse it.
+    private static func segmentColor(_ name: String) -> NSColor {
+        switch name {
+        case "System": return .systemBlue
+        case "Data": return .systemGreen
+        case "VM": return .systemOrange
+        case "Preboot": return .systemPurple
+        case "Recovery": return .systemPink
+        case "Update": return .systemYellow
+        default: return .systemGray
+        }
+    }
+
+    /// "■ Data 660.0 GB · ■ System 11.8 GB · ■ VM 9.0 GB …" — colored chip +
+    /// human-readable size per segment (same color as the bar segment).
+    private func legendText(_ segs: [VolumeSegment]) -> NSAttributedString {
+        let dimFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        let dim: [NSAttributedString.Key: Any] = [
+            .font: dimFont, .foregroundColor: NSColor.secondaryLabelColor,
+        ]
+        let out = NSMutableAttributedString()
+        for (i, seg) in segs.enumerated() {
+            if i > 0 { out.append(NSAttributedString(string: "  ·  ", attributes: dim)) }
+            out.append(NSAttributedString(string: "■ ", attributes: [
+                .font: dimFont, .foregroundColor: Self.segmentColor(seg.name),
+            ]))
+            out.append(NSAttributedString(
+                string: "\(seg.name) \(Fmt.bytes(Double(seg.bytes)))", attributes: dim))
+        }
+        return out
     }
 }
 

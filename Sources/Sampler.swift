@@ -44,6 +44,9 @@ final class History {
     var chipWatts: [Double] = []
     var cpuWatts: [Double] = []
     var gpuWatts: [Double] = []
+    /// v0.11: total system draw from SMC (PDTR) — wall power incl. conversion
+    /// losses; the Power graph plots it as the "Total" series.
+    var wallWatts: [Double] = []
     var netRx: [Double] = []
     var netTx: [Double] = []
     var diskRead: [Double] = []
@@ -72,6 +75,7 @@ final class History {
         push(&chipWatts, s.power?.chipWatts)
         push(&cpuWatts, s.power?.cpuWatts)
         push(&gpuWatts, s.power?.gpuWatts)
+        push(&wallWatts, s.power?.dcInWatts)
         push(&bwReadGB, s.bw?.readGBs)
         push(&bwWriteGB, s.bw?.writeGBs)
         push(&netRx, s.net?.rxBytesPerSec)
@@ -193,6 +197,7 @@ enum SelfTest {
                 "wiredGB": Double(m.wiredBytes) / 1e9, "compressedGB": Double(m.compressedBytes) / 1e9,
                 "swapUsedGB": Double(m.swapUsedBytes) / 1e9, "swapTotalGB": Double(m.swapTotalBytes) / 1e9,
                 "statusLevel": m.statusLevel.map { Int($0) as Any } ?? NSNull(),
+                "pressureLevel": m.pressureLevel.map { Int($0) as Any } ?? NSNull(),
             ]
         }
         if let t = s.temp {
@@ -230,8 +235,12 @@ enum SelfTest {
         if let d = s.disk {
             out["disk"] = [
                 "volumes": d.volumes.map { ["name": $0.name, "mount": $0.mountPoint,
-                                             "totalGB": Double($0.total) / 1e9, "availGB": Double($0.available) / 1e9] },
-                "readMBs": d.readRate.map({ $0 as Any }) ?? NSNull(), "writeMBs": d.writeRate.map({ $0 as Any }) ?? NSNull(),
+                                             "totalGB": Double($0.total) / 1e9, "availGB": Double($0.available) / 1e9,
+                                             "segments": $0.segments.map { ["name": $0.name, "GB": Double($0.bytes) / 1e9] }] },
+                // v0.11 fix: rates are bytes/sec — the old code printed raw
+                // B/s under MB/s keys (values off by 1e6).
+                "readMBs": d.readRate.map { $0 / 1e6 as Any } ?? NSNull(),
+                "writeMBs": d.writeRate.map { $0 / 1e6 as Any } ?? NSNull(),
             ]
         }
         if let pr = s.procs {

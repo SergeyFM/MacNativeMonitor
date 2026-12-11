@@ -21,8 +21,8 @@ final class MainViewController: NSViewController {
     /// Estimated card heights (points) used only to balance the two columns
     /// greedily; small errors just make the columns slightly uneven.
     private static let estimatedHeights: [String: CGFloat] = [
-        "system": 78, "cpu": 180, "memory": 132, "gpu": 212, "temps": 132,
-        "fans": 132, "power": 148, "bandwidth": 132, "disks": 120, "network": 148,
+        "system": 78, "cpu": 180, "memory": 180, "gpu": 212, "temps": 132,
+        "fans": 132, "power": 148, "bandwidth": 132, "disks": 190, "network": 148,
         "processes": 92,
     ]
 

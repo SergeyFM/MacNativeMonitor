@@ -5,3 +5,4 @@ build/
 *.o
 .swiftpm/
 releases/
+deploy/

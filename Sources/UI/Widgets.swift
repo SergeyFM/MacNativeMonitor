@@ -102,7 +102,11 @@ enum WidgetUI {
                       fixedMax: Double? = nil) -> GraphView {
         let g = GraphView(fixedMax: fixedMax)
         g.translatesAutoresizingMaskIntoConstraints = false
-        g.heightAnchor.constraint(equalToConstant: height).isActive = true
+        // v0.13: keep the constraint handle — MainViewController's
+        // adaptGraphHeights() retargets it to fill the viewport.
+        let hc = g.heightAnchor.constraint(equalToConstant: height)
+        hc.isActive = true
+        g.heightConstraint = hc
         parent.addArrangedSubview(g)
         return g
     }
@@ -213,7 +217,9 @@ final class SystemWidget: MonitorWidget {
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
         value = WidgetUI.valueRow(box, text: SystemInfo.chipName)
-        WidgetUI.smallRow(box, text: "\(SystemInfo.model) · macOS \(SystemInfo.osVersion) · \(SystemInfo.physicalCores) cores · \(Fmt.gb(Double(SystemInfo.totalMemory))) RAM")
+        // v0.13: GiB — a "64 GB" Mac has 64 GiB = 68.7 decimal GB; the old
+        // decimal rendering rounded that to "69 GB RAM".
+        WidgetUI.smallRow(box, text: "\(SystemInfo.model) · macOS \(SystemInfo.osVersion) · \(SystemInfo.physicalCores) cores · \(Fmt.gib(Double(SystemInfo.totalMemory), 0)) RAM")
         WidgetUI.smallRow(box, text: "up \(Fmt.uptime(Double(SystemInfo.bootSeconds)))")
         return card
     }
@@ -232,8 +238,10 @@ final class CPUWidget: MonitorWidget {
     let title = "CPU"
     var history: History?
     private var graph: GraphView!
+    private var freqGraph: GraphView!
     private var value: NSTextField!
     private var perCore: PerCoreView!
+    private var freqRow: NSTextField!
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
@@ -241,21 +249,67 @@ final class CPUWidget: MonitorWidget {
         graph = WidgetUI.graph(box, height: 84, fixedMax: 100)
         perCore = PerCoreView()
         perCore.translatesAutoresizingMaskIntoConstraints = false
-        perCore.heightAnchor.constraint(equalToConstant: 51).isActive = true
+        // v0.12: 63 = 51 + 12 for the cluster captions above the bars.
+        perCore.heightAnchor.constraint(equalToConstant: 63).isActive = true
         box.addArrangedSubview(perCore)
+        // v0.12: frequency chart — P/E cluster + GPU clocks on one shared
+        // MHz axis (fixedMax set from the DVFS tables once known) — and the
+        // current-values row below it.
+        freqGraph = WidgetUI.graph(box, height: 84)
+        freqRow = WidgetUI.smallRow(box)
         return card
     }
 
     func apply(_ s: Sample) {
         if let c = s.cpu {
             value.stringValue = String(format: "Total %.1f%%  (%d cores)", c.totalPct, c.coreCount)
-            perCore.setLevels(c.corePct)
+            // v0.12: group the bars into clusters when the frequency sampler
+            // knows the topology (host-core → P/E mapping); flat strip
+            // otherwise. Section order follows the bar order (host cores).
+            if let f = s.freq, f.coreClusters.count == c.corePct.count {
+                var pLv: [Double] = [], eLv: [Double] = [], mLv: [Double] = []
+                for (i, lv) in c.corePct.enumerated() {
+                    switch f.coreClusters[i] {
+                    case .p: pLv.append(lv)
+                    case .e: eLv.append(lv)
+                    case .m: mLv.append(lv)
+                    }
+                }
+                var groups: [CoreGroup] = []
+                if !eLv.isEmpty { groups.append(CoreGroup(label: "Efficiency ×\(eLv.count)", levels: eLv)) }
+                if !mLv.isEmpty { groups.append(CoreGroup(label: "Medium ×\(mLv.count)", levels: mLv)) }
+                if !pLv.isEmpty { groups.append(CoreGroup(label: "Performance ×\(pLv.count)", levels: pLv)) }
+                perCore.setGroups(groups)
+            } else {
+                perCore.setLevels(c.corePct)
+            }
         }
         graph.setSeries([
             .init(name: "CPU", color: .systemGreen, values: history?.cpuPct ?? [],
                   format: { String(format: "%.0f%%", $0) },
                   axisFormat: { String(format: "%.0f", $0) }),
         ])
+        // v0.12: frequency chart + current-values row.
+        let f = s.freq
+        let mhzFormat = { String(format: "%.0f MHz", $0) }
+        let mhzAxis = { String(format: "%.0f", $0) }
+        freqGraph.setSeries([
+            .init(name: "P-cluster", color: .systemGreen, values: history?.freqPMHz ?? [],
+                  format: mhzFormat, axisFormat: mhzAxis),
+            .init(name: "E-cluster", color: .systemOrange, values: history?.freqEMHz ?? [],
+                  format: mhzFormat, axisFormat: mhzAxis),
+            .init(name: "GPU", color: .systemPurple, values: history?.freqGMHz ?? [],
+                  format: mhzFormat, axisFormat: mhzAxis),
+        ])
+        if let f {
+            freqGraph.setFixedMax(max(f.pMaxMHz, f.eMaxMHz, f.gpuMaxMHz, 100) * 1.05)
+        }
+        var parts: [String] = []
+        if let v = f?.pMHz { parts.append(String(format: "P-cluster %.0f MHz", v)) }
+        if let v = f?.eMHz { parts.append(String(format: "E-cluster %.0f MHz", v)) }
+        if let v = f?.mMHz { parts.append(String(format: "M-cluster %.0f MHz", v)) }
+        if let v = f?.gpuMHz { parts.append(String(format: "GPU %.0f MHz", v)) }
+        freqRow.stringValue = parts.isEmpty ? "—" : parts.joined(separator: " · ")
     }
 }
 
@@ -277,6 +331,9 @@ final class MemoryWidget: MonitorWidget {
         let (card, box) = WidgetUI.card(title)
         value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         graph = WidgetUI.graph(box, height: 84, fixedMax: 100)
+        // v0.13: caption (user asked how this graph differs from the GPU
+        // card's memory chart): system RAM, not VRAM.
+        WidgetUI.smallRow(box, text: "System RAM used (%)")
         // v0.11: [Pressure] [bar] [state]. Bar fill = available-memory
         // fraction (kern.memorystatus_level, XNU's "available %" gauge);
         // color + state text = kern.memorystatus_vm_pressure_level
@@ -311,15 +368,17 @@ final class MemoryWidget: MonitorWidget {
 
     func apply(_ s: Sample) {
         if let m = s.mem {
-            value.stringValue = String(format: "Used %.1f / %.0f GB (%.1f%%)",
-                                          Double(m.usedBytes) / 1e9, Double(m.totalBytes) / 1e9, m.usedPct)
-            detail.stringValue = String(format: "Wired %.1f GB · Compressed %.1f GB",
-                                        Double(m.wiredBytes) / 1e9, Double(m.compressedBytes) / 1e9)
+            // v0.13: GiB, same reason as the SYSTEM card — the total must
+            // read "64 GB", not "69 GB".
+            value.stringValue = String(format: "Used %@ / %@ (%.1f%%)",
+                                          Fmt.gib(Double(m.usedBytes)), Fmt.gib(Double(m.totalBytes), 0), m.usedPct)
+            detail.stringValue = String(format: "Wired %@ · Compressed %@",
+                                        Fmt.gib(Double(m.wiredBytes)), Fmt.gib(Double(m.compressedBytes)))
             // v0.11: dedicated Swap Used row (hidden when no swap is configured).
             if m.swapTotalBytes > 0 {
                 swapRow.isHidden = false
-                swapRow.stringValue = String(format: "Swap used %.1f / %.1f GB",
-                                             Double(m.swapUsedBytes) / 1e9, Double(m.swapTotalBytes) / 1e9)
+                swapRow.stringValue = String(format: "Swap used %@ / %@",
+                                             Fmt.gib(Double(m.swapUsedBytes)), Fmt.gib(Double(m.swapTotalBytes)))
             } else {
                 swapRow.isHidden = true
             }
@@ -363,29 +422,51 @@ final class GPUWidget: MonitorWidget {
     private var utilGraph: GraphView!
     private var memGraph: GraphView!
     private var value: NSTextField!
+    /// v0.13: the utilization caption — updated with the machine's max GPU
+    /// frequency once the first DVFS sample arrives.
+    private var caption: NSTextField!
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
         // v0.3: GPU utilization graph (like the CPU one) + memory graph,
         // each on its own row.
+        // v0.13: captions under each chart (user asked what the second one
+        // means and how it differs from the MEMORY card): utilization vs
+        // the GPU's own memory pool — not system RAM. The first caption
+        // also names the frequency series (% of the DVFS table's max).
         value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
         utilGraph = WidgetUI.graph(box, height: 84, fixedMax: 100)
+        caption = WidgetUI.smallRow(box, text: "GPU utilization (%) · frequency (% of max)")
         memGraph = WidgetUI.graph(box, height: 84, fixedMax: 100)
+        WidgetUI.smallRow(box, text: "GPU memory (VRAM) in use — % of allocated")
         return card
     }
 
     func apply(_ s: Sample) {
+        // v0.13: "Frequency(percentage)" — the value row leads with the
+        // absolute GPU clock and puts utilization in parentheses; the
+        // utilization chart gains a second series plotting frequency as
+        // % of the DVFS table's max state (shares the 0–100 axis).
+        var freqSeries: [GraphView.Series] = []
         if let g = s.gpu {
             let util = g.utilPct.map { String(format: "%.0f%%", $0) } ?? "—"
-            value.stringValue = String(format: "GPU %@ · Memory: %.1f GB in use / %.1f GB allocated",
-                                        util, Double(g.inUseBytes) / 1e9, Double(g.allocBytes) / 1e9)
+            let freqText = s.freq?.gpuMHz.map { String(format: "%.0f MHz (%@)", $0, util) } ?? util
+            value.stringValue = String(format: "GPU %@ · Memory: %@ in use / %@ allocated",
+                                        freqText, Fmt.gib(Double(g.inUseBytes)), Fmt.gib(Double(g.allocBytes)))
+        }
+        if let f = s.freq, f.gpuMaxMHz > 0, let gm = history?.freqGMHz, !gm.isEmpty {
+            caption.stringValue = "GPU utilization (%) · frequency (% of max \(Int(f.gpuMaxMHz.rounded())) MHz)"
+            freqSeries = [.init(name: "Frequency", color: .systemTeal,
+                                values: gm.map { min(100.0, $0 / f.gpuMaxMHz * 100) },
+                                format: { String(format: "%.0f%%", $0) },
+                                axisFormat: { String(format: "%.0f", $0) })]
         }
         let pctFormat = { String(format: "%.0f%%", $0) }
         let intFormat = { String(format: "%.0f", $0) }
         utilGraph.setSeries([
             .init(name: "GPU", color: .systemPurple, values: history?.gpuUtilPct ?? [],
                   format: pctFormat, axisFormat: intFormat),
-        ])
+        ] + freqSeries)
         memGraph.setSeries([
             .init(name: "MEM", color: .systemPink, values: history?.gpuMemPct ?? [],
                   format: pctFormat, axisFormat: intFormat),
@@ -542,29 +623,88 @@ final class DiskWidget: MonitorWidget {
     let id = "disks"
     let title = "Disks"
     var history: History?
-    private var value: NSTextField!
     private var barsBox: NSStackView!
     private var graph: GraphView!
     private var io: NSTextField!
-    // v0.11: the capacity bars are rebuilt only when the volume set changes
-    // (the user mounts/unmounts disk images frequently); otherwise the
-    // existing bars refresh in place, looked up by mount point.
+    private var emptyRow: NSTextField!
+    // v0.13: the bars are rebuilt only when the volume SET changes (mount/
+    // unmount); sizes and segment fractions refresh in place via rowsByMount,
+    // so a disk-image mount/unmount no longer reshapes the card every 60 s
+    // cache refresh.
     private var builtSignature = ""
-    private var barsByMount: [String: BarView] = [:]
+    private var rowsByMount: [String: VolumeRow] = [:]
+
+    /// One row per volume: [name] [capacity bar] [used/total · pct].
+    /// v0.13: the name + size make each bar self-explanatory (the user asked
+    /// what the bars mean — previously they were unlabeled, with the summary
+    /// truncated in one line above). The color legend under the boot bar
+    /// still explains the APFS segments.
+    private final class VolumeRow {
+        let stack: NSStackView
+        let nameLabel: NSTextField
+        let sizeLabel: NSTextField
+        let bar: BarView
+        var legend: NSTextField?
+
+        init(volume: VolumeGroup) {
+            stack = NSStackView()
+            stack.orientation = .horizontal
+            stack.spacing = 6
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            nameLabel = NSTextField(labelWithString: volume.name)
+            nameLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            nameLabel.textColor = .labelColor
+            nameLabel.usesSingleLineMode = true
+            nameLabel.lineBreakMode = .byTruncatingTail
+            nameLabel.maximumNumberOfLines = 1
+            nameLabel.widthAnchor.constraint(equalToConstant: 104).isActive = true
+            nameLabel.setContentHuggingPriority(.required, for: .horizontal)
+            sizeLabel = NSTextField(labelWithString: "")
+            sizeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            sizeLabel.textColor = .secondaryLabelColor
+            sizeLabel.alignment = .right
+            sizeLabel.usesSingleLineMode = true
+            sizeLabel.lineBreakMode = .byTruncatingHead
+            sizeLabel.maximumNumberOfLines = 1
+            sizeLabel.widthAnchor.constraint(equalToConstant: 118).isActive = true
+            sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
+            stack.addArrangedSubview(nameLabel)
+            bar = WidgetUI.bar(stack)   // inserted after the name, fills the rest
+            stack.addArrangedSubview(sizeLabel)
+        }
+
+        func update(_ v: VolumeGroup) {
+            nameLabel.stringValue = v.name
+            sizeLabel.stringValue = DiskWidget.sizeText(v)
+            bar.toolTip = String(format: "%@ (%@): %@ used of %@ (%.0f%%)",
+                                 v.name, v.mountPoint,
+                                 Fmt.bytes(Double(v.usedBytes)), Fmt.bytes(Double(v.total)),
+                                 v.usedPct)
+            let total = Double(max(1, v.total))
+            if v.segments.count >= 2 {
+                bar.segs = v.segments.map { (frac: Double($0.bytes) / total,
+                                             color: DiskWidget.segmentColor($0.name)) }
+            } else {
+                bar.segs = [(frac: Double(v.usedBytes) / total, color: .systemBlue)]
+            }
+            if let legend, v.segments.count >= 2 {
+                legend.attributedStringValue = DiskWidget.legendText(v.segments)
+            }
+        }
+    }
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
-        value = WidgetUI.valueRow(box)
-        // v0.11: per-volume horizontal capacity indicators (NOT a graph —
-        // the user asked for a plain "how much space" bar that shows what
-        // fills it). The boot container gets one colored segment per APFS
-        // volume; any other volume gets a single used-fraction block.
+        // v0.13: state what the bars mean in the window (user request).
+        WidgetUI.smallRow(box, text: "One bar per volume · colors = APFS container contents")
         barsBox = NSStackView()
         barsBox.orientation = .vertical
         barsBox.alignment = .width
-        barsBox.spacing = 3
+        barsBox.spacing = 5
         barsBox.translatesAutoresizingMaskIntoConstraints = false
         box.addArrangedSubview(barsBox)
+        emptyRow = WidgetUI.smallRow(box, text: "no volumes found")
+        emptyRow.isHidden = true
         // v0.3: read + write overlaid on one graph (green/orange).
         graph = WidgetUI.graph(box, height: 72)
         io = WidgetUI.smallRow(box)
@@ -574,13 +714,8 @@ final class DiskWidget: MonitorWidget {
     func apply(_ s: Sample) {
         var ioParts: [String] = []
         if let d = s.disk {
-            if !d.volumes.isEmpty {
-                value.stringValue = d.volumes.map { v in
-                    String(format: "%@ %.0f/%.0f GB (%.0f%%)", v.name,
-                           Double(v.total - v.available) / 1e9, Double(v.total) / 1e9, v.usedPct)
-                }.joined(separator: " · ")
-            }
             rebuildBarsIfNeeded(d.volumes)
+            emptyRow.isHidden = !d.volumes.isEmpty
             if let r = d.readRate, let w = d.writeRate {
                 ioParts.append(String(format: "I/O  ↓ read %@ · ↑ write %@", Fmt.rate(r), Fmt.rate(w)))
             }
@@ -601,57 +736,52 @@ final class DiskWidget: MonitorWidget {
 
     // MARK: v0.11 — horizontal capacity indicators
 
-    /// Rebuild the bar rows only when the volume set changed (mount/unmount,
-    /// resize, or the apfs cache producing a new breakdown); otherwise just
-    /// refresh the existing bars' segment fractions in place.
+    /// Rebuild the bar rows only when the volume set changed (mount/unmount);
+    /// the signature is the volume identity (mount + name + size) — sizes and
+    /// segments refresh in place on every sample otherwise, so the card keeps
+    /// a constant height across cache refreshes.
     private func rebuildBarsIfNeeded(_ vols: [VolumeGroup]) {
-        let signature = vols.map { v in
-            v.mountPoint + "|" + v.name + "|" + String(v.total) + "|" + String(v.available) + "|"
-                + v.segments.map { "\($0.name):\($0.bytes)" }.joined(separator: ",")
-        }.joined(separator: " ;; ")
+        var sigParts: [String] = []
+        for v in vols {
+            sigParts.append(v.mountPoint + "|" + v.name + "|" + String(v.total))
+        }
+        let signature = sigParts.joined(separator: ";;")
         if signature == builtSignature {
-            for v in vols {
-                if let bar = barsByMount[v.mountPoint] {
-                    setBarSegments(bar, for: v)
-                }
-            }
+            for v in vols { rowsByMount[v.mountPoint]?.update(v) }
             return
         }
         builtSignature = signature
-        barsByMount.removeAll()
+        rowsByMount.removeAll()
         for sub in barsBox.arrangedSubviews {
             barsBox.removeArrangedSubview(sub)
             sub.removeFromSuperview()
         }
         for v in vols {
-            let bar = WidgetUI.bar(barsBox)
-            // forceWidths ran before the first sample (barsBox was empty
-            // then), so pin the dynamic rows to the stack's edges manually.
-            WidgetUI.repinWidths(bar, in: barsBox)
-            bar.toolTip = String(format: "%@ (%@): %@ used of %@ (%.0f%%)",
-                                 v.name, v.mountPoint,
-                                 Fmt.bytes(Double(v.usedBytes)), Fmt.bytes(Double(v.total)), v.usedPct)
-            setBarSegments(bar, for: v)
-            barsByMount[v.mountPoint] = bar
+            let row = VolumeRow(volume: v)
+            // Insert BEFORE repinning: repinWidths activates constraints and
+            // the views must share a common ancestor by then.
+            barsBox.addArrangedSubview(row.stack)
+            WidgetUI.repinWidths(row.stack, in: barsBox)
+            row.update(v)
+            rowsByMount[v.mountPoint] = row
             if v.segments.count >= 2 {
                 let legend = WidgetUI.smallRowWrapped(barsBox)
                 WidgetUI.repinWidths(legend, in: barsBox)
-                legend.attributedStringValue = legendText(v.segments)
+                legend.attributedStringValue = Self.legendText(v.segments)
+                row.legend = legend
             }
         }
     }
 
-    /// Boot container with a volume breakdown → one colored segment per APFS
-    /// volume (its share of the container's TOTAL — the free space is the
-    /// empty part of the track); any other volume → a single block covering
-    /// its used fraction.
-    private func setBarSegments(_ bar: BarView, for v: VolumeGroup) {
-        let total = Double(max(1, v.total))
-        if v.segments.count >= 2 {
-            bar.segs = v.segments.map { (frac: Double($0.bytes) / total, color: Self.segmentColor($0.name)) }
-        } else {
-            bar.segs = [(frac: Double(v.usedBytes) / total, color: .systemBlue)]
+    /// "814/995 GB · 82%" for big volumes, MB form for small ones (disk
+    /// images round to 0/0 GB otherwise).
+    static func sizeText(_ v: VolumeGroup) -> String {
+        if Double(v.total) >= 1e10 {
+            return String(format: "%.0f/%.0f GB · %.0f%%",
+                          Double(v.total - v.available) / 1e9, Double(v.total) / 1e9, v.usedPct)
         }
+        return String(format: "%.0f/%.0f MB · %.0f%%",
+                      Double(v.total - v.available) / 1e6, Double(v.total) / 1e6, v.usedPct)
     }
 
     /// Stable color per APFS volume role — the legend chips reuse it.
@@ -669,7 +799,7 @@ final class DiskWidget: MonitorWidget {
 
     /// "■ Data 660.0 GB · ■ System 11.8 GB · ■ VM 9.0 GB …" — colored chip +
     /// human-readable size per segment (same color as the bar segment).
-    private func legendText(_ segs: [VolumeSegment]) -> NSAttributedString {
+    private static func legendText(_ segs: [VolumeSegment]) -> NSAttributedString {
         let dimFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
         let dim: [NSAttributedString.Key: Any] = [
             .font: dimFont, .foregroundColor: NSColor.secondaryLabelColor,
@@ -840,6 +970,14 @@ enum Fmt {
 
     static func gb(_ b: Double) -> String {
         String(format: "%.0f GB", b / 1e9)
+    }
+
+    /// v0.13: binary gigabytes (GiB). Apple sells RAM in GiB — "64 GB" is
+    /// 64 GiB = 68.7 decimal GB, so the old decimal rendering said "69 GB"
+    /// on a 64 GB Mac. Fmt.gb stays decimal for disk volumes (their
+    /// marketing unit).
+    static func gib(_ b: Double, _ decimals: Int = 1) -> String {
+        String(format: "%.\(decimals)f GB", b / (1024 * 1024 * 1024))
     }
 
     static func uptime(_ bootEpoch: TimeInterval) -> String {

@@ -13,6 +13,9 @@ struct Sample {
     var net: NetSample?
     var disk: DiskSample?
     var procs: ProcSample?
+    /// v0.12: P/E cluster + GPU frequencies (nil until the sampler's second
+    /// tick establishes its IOReport delta baseline).
+    var freq: FrequencySample?
     /// v0.5: OS-level thermal pressure (ProcessInfo.ThermalState):
     /// 0 = nominal, 1 = fair, 2 = serious, 3 = critical.
     var thermalState: Int32 = 0
@@ -56,6 +59,10 @@ final class History {
     var bwWriteGB: [Double] = []
     var tempCPU: [Double] = []
     var tempGPU: [Double] = []
+    /// v0.12: cluster + GPU frequencies in MHz (CPU card frequency chart).
+    var freqPMHz: [Double] = []
+    var freqEMHz: [Double] = []
+    var freqGMHz: [Double] = []
     /// Per-fan-index RPM history (v0.3): one ring buffer per fan, so the
     /// fans graph can overlay every fan on one chart.
     var fanRPM: [[Double]] = []
@@ -84,6 +91,9 @@ final class History {
         push(&diskWrite, s.disk?.writeRate)
         push(&tempCPU, s.temp?.cpuMax)
         push(&tempGPU, s.temp?.gpuMax)
+        push(&freqPMHz, s.freq?.pMHz)
+        push(&freqEMHz, s.freq?.eMHz)
+        push(&freqGMHz, s.freq?.gpuMHz)
         if let fans = s.fans, !fans.isEmpty {
             while fanRPM.count < min(fans.count, Self.maxFans) { fanRPM.append([]) }
             for (i, f) in fans.prefix(Self.maxFans).enumerated() {
@@ -111,6 +121,7 @@ final class Sampler {
     private let net = NetworkSampler()
     private let disk = DiskSampler()
     private let procs = ProcessSampler()
+    private let freqSampler: FrequencySampler
     let history = History()
     private var ticking = false
     private var timer: Timer?
@@ -122,6 +133,7 @@ final class Sampler {
         self.fans = FanSampler(store: store)
         self.power = PowerSampler(store: store)
         self.gpu = GpuSampler(store: store)
+        self.freqSampler = FrequencySampler(store: store)
     }
 
     func tickSync(procsForce: Bool = false) -> Sample {
@@ -135,6 +147,7 @@ final class Sampler {
         s.gpu = gpu.sample()
         s.net = net.sample()
         s.disk = disk.sample()
+        s.freq = freqSampler.sample()
         s.thermalState = Int32(ProcessInfo.processInfo.thermalState.rawValue)
         // v0.4: the process list republishes on its own 5 s cadence with
         // 10 s averages; `procsForce` bypasses the cadence (selftest).
@@ -249,6 +262,18 @@ enum SelfTest {
                  "cpuPct": r.cpuPct, "cpuSec": r.cpuSeconds]
             }
             out["procs"] = ["count": pr.processCount, "topCPU": pr.topCPU.map(row), "topMem": pr.topMemory.map(row)]
+        }
+        if let f = s.freq {
+            // v0.12: cluster + GPU frequencies; coreClusters verifies the
+            // host-core → P/E mapping ("e"/"m"/"p" per host_processor_info index).
+            out["freq"] = [
+                "pcpuMHz": f.pMHz.map({ $0 as Any }) ?? NSNull(),
+                "ecpuMHz": f.eMHz.map({ $0 as Any }) ?? NSNull(),
+                "mmhz": f.mMHz.map({ $0 as Any }) ?? NSNull(),
+                "gpuMHz": f.gpuMHz.map({ $0 as Any }) ?? NSNull(),
+                "pCores": f.pCoreCount, "eCores": f.eCoreCount, "mCores": f.mCoreCount,
+                "coreClusters": f.coreClusters.map { c in c == .e ? "e" : (c == .m ? "m" : "p") },
+            ]
         }
 
         let valid = JSONSerialization.isValidJSONObject(out)

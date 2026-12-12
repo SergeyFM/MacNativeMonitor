@@ -53,6 +53,14 @@ struct SensorConfig: Codable, Equatable {
     /// (which lack the key) decode cleanly; nil means "use the default".
     var gpuUtilKey: String? = "Device Utilization %"
 
+    // v0.12: DVFS table keys on the AppleARMIODevice pmgr node (8-byte
+    // freq/voltage pairs; the frequency entries drive the cluster + GPU
+    // frequency readings). Empty string = no table for that cluster.
+    var freqPTableProperty = "voltage-states5-sram"
+    var freqETableProperty = "voltage-states1-sram"
+    var freqMTableProperty = ""            // middle tier (M5+), acc-clusters fallback
+    var freqGPUTableProperty = "voltage-states9"
+
     enum CodingKeys: String, CodingKey {
         case fanCountKey, fanSpeedKeyFormat, fanMinKeyFormat, fanMaxKeyFormat, fanValueTypes
         case cpuTempNamePatterns, gpuTempNamePatterns, tempExcludeNamePatterns
@@ -61,6 +69,7 @@ struct SensorConfig: Codable, Equatable {
         case powerANEPrefix, powerRAMPrefix, powerDCSPrefix, powerGPUSRAMPrefix
         case powerWallSMCKey
         case gpuMemAllocKey, gpuMemInUseKey, gpuUtilKey
+        case freqPTableProperty, freqETableProperty, freqMTableProperty, freqGPUTableProperty
     }
 
     // Explicit no-arg init: the custom Codable init(from:) below suppresses
@@ -97,6 +106,10 @@ struct SensorConfig: Codable, Equatable {
         gpuMemAllocKey = try c.decodeIfPresent(String.self, forKey: .gpuMemAllocKey) ?? d.gpuMemAllocKey
         gpuMemInUseKey = try c.decodeIfPresent(String.self, forKey: .gpuMemInUseKey) ?? d.gpuMemInUseKey
         gpuUtilKey = try c.decodeIfPresent(String.self, forKey: .gpuUtilKey)   // nil → consumer default
+        freqPTableProperty = try c.decodeIfPresent(String.self, forKey: .freqPTableProperty) ?? d.freqPTableProperty
+        freqETableProperty = try c.decodeIfPresent(String.self, forKey: .freqETableProperty) ?? d.freqETableProperty
+        freqMTableProperty = try c.decodeIfPresent(String.self, forKey: .freqMTableProperty) ?? d.freqMTableProperty
+        freqGPUTableProperty = try c.decodeIfPresent(String.self, forKey: .freqGPUTableProperty) ?? d.freqGPUTableProperty
     }
 }
 
@@ -149,9 +162,9 @@ enum WidgetCatalog {
     /// a hover tooltip in the main window and editable via the Settings ⓘ.
     static let all: [(id: String, title: String, menuBarDefault: Bool, menuBarCapable: Bool, descDefault: String)] = [
         ("system", "System", false, false, "Chip, core count, macOS version, RAM, uptime and thermal state."),
-        ("cpu", "CPU", true, true, "Overall CPU load, per-core activity and load history."),
+        ("cpu", "CPU", true, true, "Overall CPU load, per-core activity grouped into P/E clusters, and cluster + GPU frequency history."),
         ("memory", "Memory", true, true, "RAM used, wired, compressed, swap and memory pressure."),
-        ("gpu", "GPU", false, true, "GPU utilization and video memory in use / allocated."),
+        ("gpu", "GPU", false, true, "GPU utilization, frequency and video memory in use / allocated."),
         ("temps", "Temperatures", true, true, "CPU and GPU die temperatures from thermal sensors."),
         ("fans", "Fans", false, true, "Fan speeds in RPM read from the SMC."),
         ("power", "Power", true, true, "Power draw in watts: chip total, CPU/GPU rails and wall input."),
@@ -190,7 +203,7 @@ enum WidgetCatalog {
 struct MonitorSettings: Codable, Equatable {
     /// v0.10 (5): per-widget `desc` field — read tolerantly, so files from
     /// older versions load unchanged and gain catalog-default descriptions.
-    static let currentSchemaVersion = 5
+    static let currentSchemaVersion = 6   // v0.12: freqP/E/M/GPUTableProperty sensor keys
 
     var schemaVersion = MonitorSettings.currentSchemaVersion
     /// "system" | "dark" | "light"

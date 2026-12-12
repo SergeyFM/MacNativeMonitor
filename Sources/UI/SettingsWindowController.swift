@@ -223,6 +223,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         addStringRow(content, "GPU mem in-use key:", \.gpuMemInUseKey)
         addOptionalStringRow(content, "GPU utilization key:", "gpuUtilKey",
                              hint: "default \"Device Utilization %\"")
+        // v0.12: DVFS table keys on the AppleARMIODevice pmgr node.
+        addStringRow(content, "P-cluster DVFS key:", \.freqPTableProperty,
+                     hint: "voltage-states5-sram")
+        addStringRow(content, "E-cluster DVFS key:", \.freqETableProperty,
+                     hint: "voltage-states1-sram")
+        addStringRow(content, "M-cluster DVFS key:", \.freqMTableProperty,
+                     hint: "empty = acc-clusters")
+        addStringRow(content, "GPU DVFS key:", \.freqGPUTableProperty,
+                     hint: "voltage-states9")
 
         // --- Buttons ---
         let buttons = NSStackView()
@@ -381,8 +390,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         case String(describing: \SensorConfig.powerRAMPrefix): return c.powerRAMPrefix
         case String(describing: \SensorConfig.powerDCSPrefix): return c.powerDCSPrefix
         case String(describing: \SensorConfig.powerGPUSRAMPrefix): return c.powerGPUSRAMPrefix
+        case String(describing: \SensorConfig.powerWallSMCKey): return c.powerWallSMCKey
         case String(describing: \SensorConfig.gpuMemAllocKey): return c.gpuMemAllocKey
         case String(describing: \SensorConfig.gpuMemInUseKey): return c.gpuMemInUseKey
+        case String(describing: \SensorConfig.freqPTableProperty): return c.freqPTableProperty
+        case String(describing: \SensorConfig.freqETableProperty): return c.freqETableProperty
+        case String(describing: \SensorConfig.freqMTableProperty): return c.freqMTableProperty
+        case String(describing: \SensorConfig.freqGPUTableProperty): return c.freqGPUTableProperty
         case "gpuUtilKey": return c.gpuUtilKey ?? ""
         default: return ""
         }
@@ -456,8 +470,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             case String(describing: \SensorConfig.powerRAMPrefix): s.sensors.powerRAMPrefix = f.stringValue
             case String(describing: \SensorConfig.powerDCSPrefix): s.sensors.powerDCSPrefix = f.stringValue
             case String(describing: \SensorConfig.powerGPUSRAMPrefix): s.sensors.powerGPUSRAMPrefix = f.stringValue
+            case String(describing: \SensorConfig.powerWallSMCKey): s.sensors.powerWallSMCKey = f.stringValue
             case String(describing: \SensorConfig.gpuMemAllocKey): s.sensors.gpuMemAllocKey = f.stringValue
             case String(describing: \SensorConfig.gpuMemInUseKey): s.sensors.gpuMemInUseKey = f.stringValue
+            case String(describing: \SensorConfig.freqPTableProperty): s.sensors.freqPTableProperty = f.stringValue
+            case String(describing: \SensorConfig.freqETableProperty): s.sensors.freqETableProperty = f.stringValue
+            case String(describing: \SensorConfig.freqMTableProperty): s.sensors.freqMTableProperty = f.stringValue
+            case String(describing: \SensorConfig.freqGPUTableProperty): s.sensors.freqGPUTableProperty = f.stringValue
             case "gpuUtilKey":
                 let v = f.stringValue.trimmingCharacters(in: .whitespaces)
                 s.sensors.gpuUtilKey = v.isEmpty ? nil : v

@@ -103,6 +103,10 @@ final class GraphHoverCoordinator {
 //  - v0.8: the in-plot legend row was REMOVED — it duplicated the card's
 //    value row; per-series current values now appear only in hover chips.
 final class GraphView: NSView {
+    /// v0.13: the fixed height constraint from WidgetUI.graph(...), kept so
+    /// the main window can adapt graph heights to the viewport.
+    var heightConstraint: NSLayoutConstraint?
+
     struct Series {
         var name: String
         var color: NSColor
@@ -114,7 +118,7 @@ final class GraphView: NSView {
     }
 
     private var series: [Series] = []
-    private let fixedMax: Double?          // nil = auto-scale per series
+    private var fixedMax: Double?          // nil = auto-scale per series
     private let secondsPerSample: () -> Double
     /// When the most recent setSeries() arrived — the animation clock (v0.4).
     private var lastTick = Date()
@@ -141,6 +145,15 @@ final class GraphView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// v0.12: switch between per-series autoscale (nil) and one shared
+    /// absolute scale — the frequency chart needs all clock series on the
+    /// same axis. No-op when unchanged.
+    func setFixedMax(_ m: Double?) {
+        guard m != fixedMax else { return }
+        fixedMax = m
+        needsDisplay = true
+    }
 
     /// v0.4: samples the chart displays, read live from settings so the
     /// timeframe dropdown affects every graph (same formula as History.capacity).
@@ -477,15 +490,34 @@ final class GraphView: NSView {
 
 // Per-core CPU bar strip: one vertical bar per core, height = utilization.
 // Colored green → yellow → red by load (iStat Menus convention).
+// v0.12: optional cluster grouping — setGroups() draws one captioned section
+// per cluster (widths proportional to core counts, gaps between); setLevels()
+// keeps the classic single-strip behavior.
+
+/// One captioned section of the per-core strip (v0.12).
+struct CoreGroup {
+    var label: String
+    var levels: [Double]   // 0...100 per core
+}
+
 final class PerCoreView: NSView {
     private var levels: [Double] = []   // 0...100 per core
     private var labels: [String] = []   // optional per-core caption
+    private var groups: [CoreGroup]?    // v0.12: cluster sections
 
     override var isFlipped: Bool { true }
 
     func setLevels(_ xs: [Double], labels: [String] = []) {
         levels = xs
         self.labels = labels
+        groups = nil
+        needsDisplay = true
+    }
+
+    /// v0.12: grouped mode — one section per cluster with its caption above
+    /// the bars. Empty groups are ignored; all-empty falls back to nothing.
+    func setGroups(_ gs: [CoreGroup]) {
+        groups = gs.isEmpty ? nil : gs
         needsDisplay = true
     }
 
@@ -497,7 +529,7 @@ final class PerCoreView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let bounds = self.bounds
-        guard bounds.width > 4, !levels.isEmpty else { return }
+        guard bounds.width > 4 else { return }
         // v0.6: align with the graph plot area above/below (the same left /
         // right insets GraphView uses) so the bars read as the same width as
         // the graphs around them, and the last core's number stays inside
@@ -509,36 +541,80 @@ final class PerCoreView: NSView {
         NSColor(calibratedWhite: 0.5, alpha: 0.06).setFill()
         area.fill()
 
-        let n = levels.count
-        let slot = area.width / CGFloat(n)
+        if let groups {
+            drawGroups(groups, in: area)
+        } else if !levels.isEmpty {
+            drawSection(levels: levels, caption: nil, x: area.minX, width: area.width, area: area)
+        }
+    }
+
+    /// One strip of bars inside [x, x+width]: optional caption above (grouped
+    /// mode), bars, numeric readout below. Geometry mirrors the pre-v0.12
+    /// single-strip code (caption nil ⇒ captionH = 0).
+    private func drawSection(levels xs: [Double], caption: String?,
+                             x: CGFloat, width: CGFloat, area: NSRect) {
+        let n = xs.count
+        guard n > 0, width > 4 else { return }
+        let slot = width / CGFloat(n)
         // v0.5: numeric readout under every column (user request). Reserve a
         // bottom strip for 8 pt digits; bars scale into the remaining height.
         // Skipped when slots are too narrow to fit the digits cleanly.
         let labelH: CGFloat = slot >= 13 ? 12 : 0
         let labelFont = NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .medium)
-        let barAreaH = area.height - labelH
+        let captionH: CGFloat = caption != nil ? 11 : 0
+        let barAreaH = area.height - labelH - captionH
         let barW = max(2, slot - 2)
+
+        if let caption {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 8, weight: .semibold),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ]
+            let ts = (caption as NSString).size(withAttributes: attrs)
+            // Centered over the section, clamped inside the plot area.
+            let cx = min(max(x + (width - ts.width) / 2, area.minX), area.maxX - ts.width)
+            (caption as NSString).draw(at: NSPoint(x: cx, y: 1), withAttributes: attrs)
+        }
+
         for i in 0..<n {
-            let pct = min(100, max(0, levels[i])) / 100
-            let x = area.minX + CGFloat(i) * slot + (slot - barW) / 2
+            let pct = min(100, max(0, xs[i])) / 100
+            let bx = x + CGFloat(i) * slot + (slot - barW) / 2
             let fullH = barAreaH - 2
             let h = CGFloat(pct) * fullH
-            let rect = NSRect(x: x, y: barAreaH - 1 - h, width: barW, height: max(1, h))
-            let c = Self.color(for: levels[i])
+            let rect = NSRect(x: bx, y: captionH + barAreaH - 1 - h,
+                              width: barW, height: max(1, h))
+            let c = Self.color(for: xs[i])
             c.withAlphaComponent(0.85).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1).fill()
             if labelH > 0 {
-                let text = String(format: "%.0f", levels[i])
+                let text = String(format: "%.0f", xs[i])
                 let attrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: c]
                 let ts = (text as NSString).size(withAttributes: attrs)
                 // v0.6: clamp inside the plot area so the last column's
                 // digits are never cut off at the right edge.
-                let lx = min(max(area.minX + CGFloat(i) * slot + (slot - ts.width) / 2,
+                let lx = min(max(x + CGFloat(i) * slot + (slot - ts.width) / 2,
                                  area.minX), area.maxX - ts.width)
                 (text as NSString).draw(at: NSPoint(x: lx,
-                                                    y: barAreaH + (labelH - ts.height) / 2),
+                                                    y: captionH + barAreaH + (labelH - ts.height) / 2),
                                         withAttributes: attrs)
             }
+        }
+    }
+
+    /// v0.12: sections side by side, widths proportional to core counts with
+    /// 6 pt gaps; each keeps its own caption and per-core digits.
+    private func drawGroups(_ groups: [CoreGroup], in area: NSRect) {
+        let visible = groups.filter { !$0.levels.isEmpty }
+        guard !visible.isEmpty else { return }
+        let total = visible.reduce(0) { $0 + $1.levels.count }
+        let gap: CGFloat = visible.count > 1 ? 6 : 0
+        let usable = area.width - gap * CGFloat(visible.count - 1)
+        guard usable > 4 else { return }
+        var x = area.minX
+        for g in visible {
+            let w = usable * CGFloat(g.levels.count) / CGFloat(total)
+            drawSection(levels: g.levels, caption: g.label, x: x, width: w, area: area)
+            x += w + gap
         }
     }
 }

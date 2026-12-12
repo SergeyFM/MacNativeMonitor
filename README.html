@@ -50,7 +50,7 @@ run, whether the fans are keeping up, and how much network and disk traffic
 flows — sampled every second, drawn as live graphs, and exportable as a single
 settings file. Everything works without sudo because every metric comes from a
 sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of each one).</p>
-<h2>Features (v0.11)</h2>
+<h2>Features (v0.13)</h2>
 <table>
 <thead>
 <tr>
@@ -67,18 +67,18 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 <tr>
 <td>CPU</td>
-<td>total + per-core utilization %, live graph, per-core bars <strong>with % digits</strong></td>
-<td><code>host_statistics64</code> / <code>host_processor_info</code></td>
+<td>total + per-core utilization %, <strong>P/E cluster grouping</strong>, live graph, per-core bars <strong>with % digits</strong>, <strong>per-cluster + GPU frequency chart (MHz)</strong></td>
+<td><code>host_statistics64</code> / <code>host_processor_info</code>, IOReport Core Perf States × <code>voltage-states*</code> DVFS tables</td>
 </tr>
 <tr>
 <td>Memory</td>
-<td>used/wired/compressed/purgeable, <strong>pressure bar with Normal/Warning/Critical state</strong>, compressed + swap-used rows, live graph</td>
+<td>used/wired/compressed/purgeable in <strong>GiB</strong>, <strong>pressure bar with Normal/Warning/Critical state</strong>, compressed + swap-used rows, live graph</td>
 <td><code>host_statistics64</code>, <code>sysctl vm.*</code>, <code>kern.memorystatus_*</code></td>
 </tr>
 <tr>
 <td>GPU</td>
-<td><strong>utilization %</strong> + system memory in use/allocated, two live graphs</td>
-<td>IOKit <code>AGXAccelerator</code> → <code>PerformanceStatistics</code></td>
+<td><strong>utilization % + GPU MHz readout</strong>, frequency as <strong>% of max</strong> on the utilization chart, memory in use/allocated (GiB), two live graphs</td>
+<td>IOKit <code>AGXAccelerator</code> → <code>PerformanceStatistics</code>, IOReport GPU Perf States</td>
 </tr>
 <tr>
 <td>Temperatures</td>
@@ -102,7 +102,7 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 <tr>
 <td>Disks</td>
-<td><strong>what fills the boot volume — a segmented APFS bar (Data/System/VM/Preboot/Recovery/Update) with a size legend</strong>, per-volume capacity, read/write rates overlaid on one graph</td>
+<td><strong>one labeled row per volume (name · used/total · % + capacity bar)</strong> — the boot APFS container's bar splits into its contents (Data/System/VM/Preboot/Recovery/Update), read/write rates overlaid on one graph</td>
 <td><code>diskutil apfs list -plist</code> (sudoless), <code>statfs</code>, IOBlockStorageDriver statistics</td>
 </tr>
 <tr>
@@ -117,29 +117,34 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 </tr>
 </tbody>
 </table>
-<p>What's new since v0.10:</p>
+<p>What's new in v0.12–v0.13:</p>
 <ul>
-<li><strong>Memory pressure, compressed and swap — as first-class rows</strong> — the Memory
-  card now carries a pressure bar whose fill is the available-memory fraction
-  (<code>kern.memorystatus_level</code>) and whose color follows the Activity Monitor
-  state signal (<code>kern.memorystatus_vm_pressure_level</code>: Normal / Warning /
-  Critical), plus Compressed and Swap-used readouts.</li>
-<li><strong>Disks: what actually fills the disk</strong> — not another graph: a segmented
-  horizontal indicator of the boot APFS container (Data / System / VM /
-  Preboot / Recovery / Update, each in its own color) with a size legend,
-  refreshed every 60 s via sudoless <code>diskutil apfs list -plist</code>. Small
-  mounted volumes (disk images, helpers) get their own bars.</li>
-<li><strong>Click-to-open status item</strong> — a left click on the menu-bar readout opens
-  (or re-focuses) the main window; a right click pops a small
-  Settings… / About / Quit menu. The old Show/Hide item is gone.</li>
-<li><strong>Whole-system power draw</strong> — the Power card headline now leads with the
-  total system draw from SMC <code>PDTR</code> ("Total 30.7 W · Chip 10.6 W") and the
-  graph gains a teal <strong>Total</strong> series next to the per-rail ones.</li>
-<li><strong>Fixes</strong> — closing the main window and reopening it via the status item no
-  longer crashes (the window had been released on close); the disk legend
-  wraps onto two lines instead of truncating.</li>
+<li><strong>CPU P/E cluster grouping + live frequencies</strong> — per-core bars are split
+  into Efficiency/Performance clusters, and a frequency chart plots the
+  cluster clocks (MHz) next to the GPU's, derived from IOReport Core Perf
+  States residency × the SoC's <code>voltage-states*</code> DVFS tables (validated
+  against <code>macmon</code>). The DVFS table keys are configurable per Mac in
+  Settings ▸ Sensor model (schema 6).</li>
+<li><strong>GPU frequency, absolute and relative</strong> — the GPU value row leads with
+  the clock ("GPU 1338 MHz (97%)"), and the utilization chart gained a
+  second series plotting frequency as % of the GPU's max state.</li>
+<li><strong>Disks: one labeled row per volume</strong> — every mounted volume gets a
+  named row (name · used/total · % + capacity bar); the boot volume's bar
+  still splits into its APFS container contents. Chart captions across the
+  window explain what each graph plots.</li>
+<li><strong>Adaptive graph heights</strong> — graphs grow/shrink to fill the window
+  (within 60–140 pt), so both columns end flush with the window bottom
+  instead of leaving dead space; the scroller takes over only when the
+  caps run out.</li>
+<li><strong>RAM in GiB</strong> — a "64 GB" Mac now reads 64 GB (64 GiB = 68.7 decimal GB
+  used to round to "69"); memory rows and GPU memory use the binary unit,
+  disk volumes keep decimal GB.</li>
+<li><strong>Fixes</strong> — the right column no longer "jumps": the stretch surplus that
+  used to inflate the first card of the shorter column now lands in an
+  invisible bottom filler (and, better, in the graphs themselves).</li>
 </ul>
 <p><img alt="Settings window" src="screenshots/settings.png" /></p>
+<p><img alt="Settings — sensor model &amp; DVFS keys" src="screenshots/settings-sensors.png" /></p>
 <h2>Build &amp; run</h2>
 <p>Requires only the Command Line Tools (<code>xcode-select --install</code>), macOS 13+
 on Apple Silicon.</p>
@@ -169,7 +174,8 @@ model can be shipped to another.</p>
   declares the <em>private</em> Apple interfaces and is exposed to Swift through a
   <code>module.modulemap</code> (<code>import Shim</code>):</li>
 <li><strong>IOReport</strong> — "Energy Model" power rails (417 delta channels on M2
-    Ultra), GPU statistics, and the AMC memory-bandwidth counters;</li>
+    Ultra), "Core Perf States" DVFS residency (cluster + GPU clocks), and
+    the AMC memory-bandwidth counters;</li>
 <li><strong>IOKit</strong> — <code>AGXAccelerator</code> <code>PerformanceStatistics</code> (GPU memory +
     utilization), <code>IOBlockStorageDriver</code> disk I/O statistics;</li>
 <li><strong>AppleSMC</strong> (<code>IOConnectCallStructMethod</code>) — fan RPM/min/max and
@@ -201,7 +207,9 @@ model can be shipped to another.</p>
 <li>[x] v0.9 — status line: icons flush against values, CPU icon, Power indicator</li>
 <li>[x] v0.10 — editable indicator descriptions: ⓘ editor per widget row in Settings, persisted per widget (schema 5), shown as hover tooltips in the main window</li>
 <li>[x] v0.11 — memory pressure/compressed/swap rows, segmented disk-space indicator with legend, click-to-open status item with right-click menu, total system power draw + Total graph series</li>
-<li>[ ] next — CPU P/E cluster grouping + per-cluster frequency, GPU frequency, battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases</li>
+<li>[x] v0.12 — CPU P/E cluster grouping, per-cluster + GPU frequency chart (IOReport Core Perf States × <code>voltage-states*</code> DVFS tables), GPU MHz readout, DVFS keys in Settings (schema 6)</li>
+<li>[x] v0.13 — labeled per-volume disk rows, chart captions, GPU frequency-% series, adaptive graph heights (fill-the-window with caps + scroll fallback), GiB RAM, two-column stretch fix</li>
+<li>[ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in <a href="research/gpu-absolute-parameters.md">research/gpu-absolute-parameters.md</a>)</li>
 </ul>
 <h2>Credits / prior art</h2>
 <p>Nothing here was invented from scratch — every sensor recipe was read in an

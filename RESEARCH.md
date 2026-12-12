@@ -25,6 +25,7 @@ pitfalls hit along the way.
 | `Fans.swift` | fan RPM + limits | SwiftTempBar `stb_FanReader.swift` |
 | `Power.swift` | per-rail watts | macmon Energy Model bucketing: `"GPU Energy"`→gpu, `ends_with("CPU Energy")`→cpu, `starts_with("ANE"/"DRAM"/"DCS")`, `"GPU SRAM"`→gpu_ram; unit scaling mJ/µJ/nJ ÷ Δt |
 | `GPU.swift` | GPU system memory + utilization | macmon `gpu_memory()`; utilization from the same `PerformanceStatistics` dict — key `Device Utilization %` (found by probing the service on this machine; configurable via `gpuUtilKey`) |
+| `Frequency.swift` | P/E-cluster + GPU clocks (MHz) | IOReport Core Perf States state residency × `AppleARMIODevice voltage-states*-sram` frequency tables (macmon's SoC-info source); cluster membership from core topology; validated against `macmon` frequency output; GPU-side probes in `research/gpu-absolute-parameters.md` |
 | `Network.swift` | rx/tx bytes | macmon `net_bytes()` (IFMIB_IFDATA 64-bit) |
 | `Disk.swift` | volume capacity + I/O rates | `statfs` + macmon `disk_bytes()` |
 | `Processes.swift` | process table | libproc (`proc_listpids`, `proc_pidinfo`, `proc_pid_rusage`) — htop/nvtop convention |

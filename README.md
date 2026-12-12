@@ -25,45 +25,51 @@ flows — sampled every second, drawn as live graphs, and exportable as a single
 settings file. Everything works without sudo because every metric comes from a
 sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 
-## Features (v0.11)
+## Features (v0.13)
 
 | Section | Data | Source API (sudoless) |
 |---|---|---|
 | System | chip, model, macOS, cores, RAM, uptime, **thermal pressure state** | `sysctl`, `ProcessInfo` |
-| CPU | total + per-core utilization %, live graph, per-core bars **with % digits** | `host_statistics64` / `host_processor_info` |
-| Memory | used/wired/compressed/purgeable, **pressure bar with Normal/Warning/Critical state**, compressed + swap-used rows, live graph | `host_statistics64`, `sysctl vm.*`, `kern.memorystatus_*` |
-| GPU | **utilization %** + system memory in use/allocated, two live graphs | IOKit `AGXAccelerator` → `PerformanceStatistics` |
+| CPU | total + per-core utilization %, **P/E cluster grouping**, live graph, per-core bars **with % digits**, **per-cluster + GPU frequency chart (MHz)** | `host_statistics64` / `host_processor_info`, IOReport Core Perf States × `voltage-states*` DVFS tables |
+| Memory | used/wired/compressed/purgeable in **GiB**, **pressure bar with Normal/Warning/Critical state**, compressed + swap-used rows, live graph | `host_statistics64`, `sysctl vm.*`, `kern.memorystatus_*` |
+| GPU | **utilization % + GPU MHz readout**, frequency as **% of max** on the utilization chart, memory in use/allocated (GiB), two live graphs | IOKit `AGXAccelerator` → `PerformanceStatistics`, IOReport GPU Perf States |
 | Temperatures | CPU/GPU sensor names + °C, **SSD (NAND) temperature**, CPU/GPU series on one graph | IOHID temperature sensors (0xff00/5) |
 | Fans | every fan's RPM on **one multi-color graph** + min/max limits | AppleSMC (`F<i>Ac` keys) |
 | Power | **total system draw as the headline (SMC `PDTR`)** + chip/CPU/GPU/DRAM/DCS/ANE/GPU-SRAM watts, multi-rail graph with a teal Total series | IOReport "Energy Model" deltas, AppleSMC (`PDTR`) |
 | Memory Bandwidth | read/write GB/s across all memory channels, live graph | IOReport AMC counters |
-| Disks | **what fills the boot volume — a segmented APFS bar (Data/System/VM/Preboot/Recovery/Update) with a size legend**, per-volume capacity, read/write rates overlaid on one graph | `diskutil apfs list -plist` (sudoless), `statfs`, IOBlockStorageDriver statistics |
+| Disks | **one labeled row per volume (name · used/total · % + capacity bar)** — the boot APFS container's bar splits into its contents (Data/System/VM/Preboot/Recovery/Update), read/write rates overlaid on one graph | `diskutil apfs list -plist` (sudoless), `statfs`, IOBlockStorageDriver statistics |
 | Network | rx/tx rates overlaid on one graph + 64-bit totals | `sysctl net.route` / IFMIB counters |
 | Processes | count, top CPU (**10 s average**, list refreshes every 5 s), top memory | `libproc` |
 
-What's new since v0.10:
+What's new in v0.12–v0.13:
 
-- **Memory pressure, compressed and swap — as first-class rows** — the Memory
-  card now carries a pressure bar whose fill is the available-memory fraction
-  (`kern.memorystatus_level`) and whose color follows the Activity Monitor
-  state signal (`kern.memorystatus_vm_pressure_level`: Normal / Warning /
-  Critical), plus Compressed and Swap-used readouts.
-- **Disks: what actually fills the disk** — not another graph: a segmented
-  horizontal indicator of the boot APFS container (Data / System / VM /
-  Preboot / Recovery / Update, each in its own color) with a size legend,
-  refreshed every 60 s via sudoless `diskutil apfs list -plist`. Small
-  mounted volumes (disk images, helpers) get their own bars.
-- **Click-to-open status item** — a left click on the menu-bar readout opens
-  (or re-focuses) the main window; a right click pops a small
-  Settings… / About / Quit menu. The old Show/Hide item is gone.
-- **Whole-system power draw** — the Power card headline now leads with the
-  total system draw from SMC `PDTR` ("Total 30.7 W · Chip 10.6 W") and the
-  graph gains a teal **Total** series next to the per-rail ones.
-- **Fixes** — closing the main window and reopening it via the status item no
-  longer crashes (the window had been released on close); the disk legend
-  wraps onto two lines instead of truncating.
+- **CPU P/E cluster grouping + live frequencies** — per-core bars are split
+  into Efficiency/Performance clusters, and a frequency chart plots the
+  cluster clocks (MHz) next to the GPU's, derived from IOReport Core Perf
+  States residency × the SoC's `voltage-states*` DVFS tables (validated
+  against `macmon`). The DVFS table keys are configurable per Mac in
+  Settings ▸ Sensor model (schema 6).
+- **GPU frequency, absolute and relative** — the GPU value row leads with
+  the clock ("GPU 1338 MHz (97%)"), and the utilization chart gained a
+  second series plotting frequency as % of the GPU's max state.
+- **Disks: one labeled row per volume** — every mounted volume gets a
+  named row (name · used/total · % + capacity bar); the boot volume's bar
+  still splits into its APFS container contents. Chart captions across the
+  window explain what each graph plots.
+- **Adaptive graph heights** — graphs grow/shrink to fill the window
+  (within 60–140 pt), so both columns end flush with the window bottom
+  instead of leaving dead space; the scroller takes over only when the
+  caps run out.
+- **RAM in GiB** — a "64 GB" Mac now reads 64 GB (64 GiB = 68.7 decimal GB
+  used to round to "69"); memory rows and GPU memory use the binary unit,
+  disk volumes keep decimal GB.
+- **Fixes** — the right column no longer "jumps": the stretch surplus that
+  used to inflate the first card of the shorter column now lands in an
+  invisible bottom filler (and, better, in the graphs themselves).
 
 ![Settings window](screenshots/settings.png)
+
+![Settings — sensor model & DVFS keys](screenshots/settings-sensors.png)
 
 ## Build & run
 
@@ -102,7 +108,8 @@ model can be shipped to another.
   declares the *private* Apple interfaces and is exposed to Swift through a
   `module.modulemap` (`import Shim`):
   - **IOReport** — "Energy Model" power rails (417 delta channels on M2
-    Ultra), GPU statistics, and the AMC memory-bandwidth counters;
+    Ultra), "Core Perf States" DVFS residency (cluster + GPU clocks), and
+    the AMC memory-bandwidth counters;
   - **IOKit** — `AGXAccelerator` `PerformanceStatistics` (GPU memory +
     utilization), `IOBlockStorageDriver` disk I/O statistics;
   - **AppleSMC** (`IOConnectCallStructMethod`) — fan RPM/min/max and
@@ -134,7 +141,9 @@ model can be shipped to another.
 - [x] v0.9 — status line: icons flush against values, CPU icon, Power indicator
 - [x] v0.10 — editable indicator descriptions: ⓘ editor per widget row in Settings, persisted per widget (schema 5), shown as hover tooltips in the main window
 - [x] v0.11 — memory pressure/compressed/swap rows, segmented disk-space indicator with legend, click-to-open status item with right-click menu, total system power draw + Total graph series
-- [ ] next — CPU P/E cluster grouping + per-cluster frequency, GPU frequency, battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases
+- [x] v0.12 — CPU P/E cluster grouping, per-cluster + GPU frequency chart (IOReport Core Perf States × `voltage-states*` DVFS tables), GPU MHz readout, DVFS keys in Settings (schema 6)
+- [x] v0.13 — labeled per-volume disk rows, chart captions, GPU frequency-% series, adaptive graph heights (fill-the-window with caps + scroll fallback), GiB RAM, two-column stretch fix
+- [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art
 

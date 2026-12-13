@@ -32,7 +32,7 @@ sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 | System | chip, model, macOS, cores, RAM, uptime, **thermal pressure state** | `sysctl`, `ProcessInfo` |
 | CPU | total + per-core utilization %, **P/E cluster grouping**, live graph, per-core bars **with % digits**, **per-cluster + GPU frequency chart (MHz)** | `host_statistics64` / `host_processor_info`, IOReport Core Perf States × `voltage-states*` DVFS tables |
 | Memory | used/wired/compressed/purgeable in **GiB**, **pressure bar with Normal/Warning/Critical state**, compressed + swap-used rows, live graph | `host_statistics64`, `sysctl vm.*`, `kern.memorystatus_*` |
-| GPU | **utilization % + GPU MHz readout**, frequency as **% of max** on the utilization chart, memory in use/allocated (GiB), two live graphs | IOKit `AGXAccelerator` → `PerformanceStatistics`, IOReport GPU Perf States |
+| GPU | **GPU MHz readout with utilization %**, frequency graph in **absolute MHz**, memory in use/allocated (GiB), two live graphs | IOKit `AGXAccelerator` → `PerformanceStatistics`, IOReport GPU Perf States |
 | Temperatures | CPU/GPU sensor names + °C, **SSD (NAND) temperature**, CPU/GPU series on one graph | IOHID temperature sensors (0xff00/5) |
 | Fans | every fan's RPM on **one multi-color graph** + min/max limits | AppleSMC (`F<i>Ac` keys) |
 | Power | **total system draw as the headline (SMC `PDTR`)** + chip/CPU/GPU/DRAM/DCS/ANE/GPU-SRAM watts, multi-rail graph with a teal Total series | IOReport "Energy Model" deltas, AppleSMC (`PDTR`) |
@@ -49,9 +49,10 @@ What's new in v0.12–v0.13:
   States residency × the SoC's `voltage-states*` DVFS tables (validated
   against `macmon`). The DVFS table keys are configurable per Mac in
   Settings ▸ Sensor model (schema 6).
-- **GPU frequency, absolute and relative** — the GPU value row leads with
-  the clock ("GPU 1338 MHz (97%)"), and the utilization chart gained a
-  second series plotting frequency as % of the GPU's max state.
+- **GPU frequency graph in absolute MHz** — the GPU value row leads with the
+  clock ("GPU 1338 MHz (97%)", utilization % included), and the chart plots
+  the raw clock curve (MHz, axis pinned to the DVFS table's max state)
+  instead of a percentage series.
 - **Disks: one labeled row per volume** — every mounted volume gets a
   named row (name · used/total · % + capacity bar); the boot volume's bar
   still splits into its APFS container contents. Chart captions across the

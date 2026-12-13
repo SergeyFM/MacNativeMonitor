@@ -419,54 +419,51 @@ final class GPUWidget: MonitorWidget {
     let id = "gpu"
     let title = "GPU"
     var history: History?
-    private var utilGraph: GraphView!
+    private var freqGraph: GraphView!
     private var memGraph: GraphView!
     private var value: NSTextField!
-    /// v0.13: the utilization caption — updated with the machine's max GPU
-    /// frequency once the first DVFS sample arrives.
-    private var caption: NSTextField!
 
     func makeCard() -> NSView {
         let (card, box) = WidgetUI.card(title)
-        // v0.3: GPU utilization graph (like the CPU one) + memory graph,
-        // each on its own row.
-        // v0.13: captions under each chart (user asked what the second one
-        // means and how it differs from the MEMORY card): utilization vs
-        // the GPU's own memory pool — not system RAM. The first caption
-        // also names the frequency series (% of the DVFS table's max).
+        // v0.3: GPU graphs + memory graph, each on its own row.
+        // v0.14: the first chart plots the ABSOLUTE GPU clock (MHz) — the
+        // utilization % stays in the value row above (user request: no
+        // percentage on the graph, frequency belongs there). The axis is
+        // pinned to the DVFS table's top state once the sampler knows it;
+        // auto-scaled until then.
         value = WidgetUI.valueRow(box)          // v0.6: data line first, graph after
-        utilGraph = WidgetUI.graph(box, height: 84, fixedMax: 100)
-        caption = WidgetUI.smallRow(box, text: "GPU utilization (%) · frequency (% of max)")
+        freqGraph = WidgetUI.graph(box, height: 84)
+        WidgetUI.smallRow(box, text: "GPU frequency (MHz)")
         memGraph = WidgetUI.graph(box, height: 84, fixedMax: 100)
         WidgetUI.smallRow(box, text: "GPU memory (VRAM) in use — % of allocated")
         return card
     }
 
     func apply(_ s: Sample) {
-        // v0.13: "Frequency(percentage)" — the value row leads with the
-        // absolute GPU clock and puts utilization in parentheses; the
-        // utilization chart gains a second series plotting frequency as
-        // % of the DVFS table's max state (shares the 0–100 axis).
-        var freqSeries: [GraphView.Series] = []
+        // v0.13: the value row leads with the absolute GPU clock and puts
+        // utilization in parentheses; v0.14 keeps that (the graph dropped
+        // its percentage series — the MHz curve replaced it).
         if let g = s.gpu {
             let util = g.utilPct.map { String(format: "%.0f%%", $0) } ?? "—"
             let freqText = s.freq?.gpuMHz.map { String(format: "%.0f MHz (%@)", $0, util) } ?? util
             value.stringValue = String(format: "GPU %@ · Memory: %@ in use / %@ allocated",
                                         freqText, Fmt.gib(Double(g.inUseBytes)), Fmt.gib(Double(g.allocBytes)))
         }
-        if let f = s.freq, f.gpuMaxMHz > 0, let gm = history?.freqGMHz, !gm.isEmpty {
-            caption.stringValue = "GPU utilization (%) · frequency (% of max \(Int(f.gpuMaxMHz.rounded())) MHz)"
-            freqSeries = [.init(name: "Frequency", color: .systemTeal,
-                                values: gm.map { min(100.0, $0 / f.gpuMaxMHz * 100) },
-                                format: { String(format: "%.0f%%", $0) },
+        // v0.14: frequency chart in MHz; y-axis pinned to the DVFS max state
+        // (+5% headroom) so idle and boost clocks stay comparable across
+        // timeframes.
+        var freqSeries: [GraphView.Series] = []
+        if let gm = history?.freqGMHz, !gm.isEmpty {
+            if let f = s.freq, f.gpuMaxMHz > 0 {
+                freqGraph.setFixedMax(f.gpuMaxMHz * 1.05)
+            }
+            freqSeries = [.init(name: "GPU", color: .systemPurple, values: gm,
+                                format: { String(format: "%.0f MHz", $0) },
                                 axisFormat: { String(format: "%.0f", $0) })]
         }
+        freqGraph.setSeries(freqSeries)
         let pctFormat = { String(format: "%.0f%%", $0) }
         let intFormat = { String(format: "%.0f", $0) }
-        utilGraph.setSeries([
-            .init(name: "GPU", color: .systemPurple, values: history?.gpuUtilPct ?? [],
-                  format: pctFormat, axisFormat: intFormat),
-        ] + freqSeries)
         memGraph.setSeries([
             .init(name: "MEM", color: .systemPink, values: history?.gpuMemPct ?? [],
                   format: pctFormat, axisFormat: intFormat),

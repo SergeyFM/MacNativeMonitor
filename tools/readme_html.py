@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Generate README.html from README.md (single-file, styled, relative images).
+"""Generate README.html from README.md (single-file, styled, SELF-CONTAINED:
+every local image is embedded as a base64 data URI, so the file travels and
+renders standalone — release archives ship it without sibling folders).
 
 Usage: python3 tools/readme_html.py [input.md] [output.html]
 Defaults: README.md -> README.html
 """
+import base64
+import mimetypes
 import pathlib
+import re
 import sys
 
 import markdown
@@ -36,6 +41,24 @@ li { margin: 2px 0; }
 """
 
 
+def embed_images(body: str, base: pathlib.Path) -> str:
+    """v0.14: rewrite local <img src="…"> to base64 data URIs so the HTML is
+    one self-contained file. Remote (http…) and data: srcs pass through."""
+    def repl(m: re.Match) -> str:
+        tag, src = m.group(0), m.group(1)
+        if src.startswith(("http://", "https://", "data:")):
+            return tag
+        path = (base / src).resolve()
+        if not path.is_file():
+            print(f"warning: image not found: {src}", file=sys.stderr)
+            return tag
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+        return tag.replace(f'src="{src}"', f'src="data:{mime};base64,{b64}"')
+
+    return re.sub(r'<img[^>]*\bsrc="([^"]+)"[^>]*>', repl, body)
+
+
 def main() -> int:
     src = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "README.md")
     dst = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "README.html")
@@ -44,6 +67,7 @@ def main() -> int:
         text,
         extensions=["tables", "fenced_code", "sane_lists", "attr_list"],
     )
+    body = embed_images(body, src.resolve().parent)
     html = (
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"

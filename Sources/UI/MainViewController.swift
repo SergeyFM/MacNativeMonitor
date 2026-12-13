@@ -50,7 +50,9 @@ final class MainViewController: NSViewController {
         root.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(root)
         var constraints = [
-            root.topAnchor.constraint(equalTo: doc.topAnchor, constant: 12),
+            // v0.14: tighter gap under the window header (the unified
+            // toolbar + title row); 12 pt read as dead space.
+            root.topAnchor.constraint(equalTo: doc.topAnchor, constant: 6),
             root.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 14),
             root.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -14),
             root.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -12),

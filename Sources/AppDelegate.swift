@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: winW, height: winH),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "Mac Native Monitor"
+        window.title = "Mac Native Monitor v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")"
         // Classic contentView pattern: the VC's view gets an explicit frame and
         // autoresizing, instead of contentViewController's constraint-based
         // sizing (which collapsed the window to the view's zero frame).
@@ -58,7 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
         if #available(macOS 11.0, *) {
-            window.toolbarStyle = .unified
+            // v0.14: compact unified header — same single row of title +
+            // buttons, shorter metrics than .unified (the old header read
+            // as too tall).
+            window.toolbarStyle = .unifiedCompact
         }
 
         window.makeKeyAndOrderFront(nil)

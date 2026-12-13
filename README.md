@@ -40,8 +40,8 @@ sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 | Disks | **one labeled row per volume (name · used/total · % + capacity bar)** — the boot APFS container's bar splits into its contents (Data/System/VM/Preboot/Recovery/Update), read/write rates overlaid on one graph | `diskutil apfs list -plist` (sudoless), `statfs`, IOBlockStorageDriver statistics |
 | Network | rx/tx rates overlaid on one graph + 64-bit totals | `sysctl net.route` / IFMIB counters |
 | Processes | count, top CPU (**10 s average**, list refreshes every 5 s), top memory | `libproc` |
-| Memory Errors | **ECC status from the platform report** + memory-error counters from the unified log | `system_profiler SPMemoryDataType`, unified log |
-| System Errors | unified-log **E/F counts** (60 s window + totals) and the newest message | `log show` in incremental slices |
+| Memory Errors | **macOS memory-error ledger** (`memory_errors.db`: correctable/uncorrected counts) + unified-log memory-error entries | `sudo sqlite3 /private/var/db/mmaintenanced/memory_errors.db`, `system_profiler SPMemoryDataType` |
+| System Errors | unified-log **E/F counts** (60 s window + totals), newest message, and a **filterable error-list window** | `log show` in incremental slices |
 
 What's new in v0.12–v0.14:
 
@@ -92,17 +92,26 @@ What's new in v0.15:
     exist** — the "AMC Stats" `DCS RAS`/`DCS CAS` channels turn out to be
     DRAM row/column *command* counters (tens of thousands per second at
     idle), and the only ECC-named surface is the platform's
-    `l2-ecc-correctable-panic` boot flag (L2 cache, not DRAM). The card
-    therefore says `LPDDR5 · Hynix — ECC counters not exposed` and counts
-    memory-error entries from the unified log; Intel Macs, whose
-    `SPMemoryDataType` carries per-module ECC error tables, get corrected /
-    uncorrected counts parsed from that report.
+    `l2-ecc-correctable-panic` boot flag (L2 cache, not DRAM). What other
+    projects do read is macOS's private **memory-error ledger**:
+    `voltry-mac` queries `/private/var/db/mmaintenanced/memory_errors.db`
+    (table `ecc_errors_v2`: addr/row/column/bank/count/correctable) through
+    `sudo -u _mmaintenanced sqlite3`. The app adopts the same recipe —
+    `sudo -n` + `sqlite3 -readonly -json`, degrading to the platform report
+    when the db is unreachable — so the card reads
+    `macOS memory error log: 0 corrected · 0 uncorrected errors` on a clean
+    machine; Intel Macs, whose `SPMemoryDataType` carries per-module ECC
+    error tables, get corrected/uncorrected counts from that report too.
   - *System Errors* shows macOS unified-log health: error (`messageType 16`)
     and fault (`17`) counts in a 60 s window, totals including a 15-minute
     pre-roll, and the newest message. The scanner reads `log show` in 15 s
     slices (a full 24 h scan is 1.6 M entries and times out), the first scan
     runs synchronously at launch, and the 60 s window weights each slice by
-    its overlap so the pre-roll never lands wholly inside the window.
+    its overlap so the pre-roll never lands wholly inside the window. The
+    little list button next to the card title opens the **error-list
+    window**: a live table of the retained entries (Time / Level / Process /
+    Message) with a source filter — "All" plus every process seen in the
+    ring, sorted by count; the selection survives rescan count changes.
 - **`host_statistics64` count fix** — the app passed the SDK struct stride
   (104 `integer_t`) as the host_statistics64 buffer count; the kernel
   expects `HOST_VM_INFO64_COUNT` (62) and warned *every tick* ("count is
@@ -118,6 +127,8 @@ What's new in v0.15:
 ![Settings — sensor model & DVFS keys](screenshots/settings-sensors.png)
 
 ![Memory Errors & System Errors cards](screenshots/main-window-errors.png)
+
+![Error-list window with the source filter set to rapportd](screenshots/errors-list.png)
 
 ## Build & run
 
@@ -196,7 +207,7 @@ model can be shipped to another.
 - [x] v0.12 — CPU P/E cluster grouping, per-cluster + GPU frequency chart (IOReport Core Perf States × `voltage-states*` DVFS tables), GPU MHz readout, DVFS keys in Settings (schema 6)
 - [x] v0.13 — labeled per-volume disk rows, chart captions, GPU frequency-% series, adaptive graph heights (fill-the-window with caps + scroll fallback), GiB RAM, two-column stretch fix
 - [x] v0.14 — GPU MHz-only graph (axis pinned to the DVFS max, % in the value row), compact unified toolbar + version in the window title, self-contained README.html, single clean release archive (app, README.html, RELEASENOTES.md, settings-example.json, SOURCE.md)
-- [x] v0.15 — Memory Errors & System Errors widgets (ECC surfaces probed; incremental unified-log scan with overlap-weighted 60 s window), `host_statistics64` count fix, built-in defaults mirror the maintainer's live settings
+- [x] v0.15 — Memory Errors & System Errors widgets (memory_errors.db ledger + ECC surfaces probed; incremental unified-log scan with overlap-weighted 60 s window + filterable error-list window), `host_statistics64` count fix, built-in defaults mirror the maintainer's live settings
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

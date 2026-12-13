@@ -31,7 +31,10 @@ extension MonitorWidget {
 
 enum WidgetUI {
     /// Returns (card stack, content box). Widgets add rows into the box.
-    static func card(_ title: String) -> (NSStackView, NSStackView) {
+    /// `headerAccessory` (v0.15) is placed right-aligned on the header row
+    /// (the error-list button) — a spacer soaks the slack so the card's
+    /// .width alignment keeps stretching it.
+    static func card(_ title: String, headerAccessory: NSView? = nil) -> (NSStackView, NSStackView) {
         let card = NSStackView()
         card.orientation = .vertical
         card.alignment = .width
@@ -45,6 +48,21 @@ enum WidgetUI {
         header.usesSingleLineMode = true
         header.translatesAutoresizingMaskIntoConstraints = false
         card.addArrangedSubview(header)
+        if let acc = headerAccessory {
+            card.removeArrangedSubview(header)
+            header.removeFromSuperview()
+            let row = NSStackView()
+            row.orientation = .horizontal
+            row.spacing = 6
+            row.translatesAutoresizingMaskIntoConstraints = false
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            row.addArrangedSubview(header)
+            row.addArrangedSubview(spacer)
+            row.addArrangedSubview(acc)
+            card.addArrangedSubview(row)
+        }
         let box = NSStackView()
         box.orientation = .vertical
         box.alignment = .width
@@ -925,12 +943,24 @@ final class SystemErrorsWidget: MonitorWidget {
     private var r3: NSTextField!
 
     func makeCard() -> NSView {
-        let (card, box) = WidgetUI.card(title)
+        // v0.15: little button after the title — opens the big error list
+        // with a per-source filter (Sources/UI/ErrorsList.swift).
+        let btn = NSButton()
+        btn.isBordered = false
+        btn.imagePosition = .imageOnly
+        btn.image = NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "Open error list")
+        btn.contentTintColor = .secondaryLabelColor
+        btn.toolTip = "Open the full error list with a source filter"
+        btn.target = self
+        btn.action = #selector(openErrorList)
+        let (card, box) = WidgetUI.card(title, headerAccessory: btn)
         r1 = WidgetUI.valueRow(box)
         r2 = WidgetUI.valueRow(box)
         r3 = WidgetUI.smallRow(box)
         return card
     }
+
+    @objc private func openErrorList() { ErrorsListController.shared.show() }
 
     func apply(_ s: Sample) {
         guard let l = s.logErr else {
@@ -939,6 +969,7 @@ final class SystemErrorsWidget: MonitorWidget {
             r3.stringValue = ""
             return
         }
+        SystemErrorsStore.shared.latest = l
         r1.stringValue = String(format: "Errors 60 s: %d · Faults 60 s: %d", l.errors60s, l.faults60s)
         r2.stringValue = "Last: " + (l.lastMessage.map { String($0.prefix(72)) } ?? "—")
         r3.stringValue = String(format: "Totals incl. 15 m pre-roll: %d E / %d F", l.totalErrors, l.totalFaults)
@@ -960,7 +991,7 @@ final class MemoryErrorsWidget: MonitorWidget {
         let (card, box) = WidgetUI.card(title)
         r1 = WidgetUI.valueRow(box)
         r2 = WidgetUI.valueRow(box)
-        WidgetUI.smallRow(box, text: "Surfaces: system_profiler ECC report + unified log")
+        WidgetUI.smallRow(box, text: "Surfaces: memory_errors.db ledger + system_profiler + unified log")
         return card
     }
 

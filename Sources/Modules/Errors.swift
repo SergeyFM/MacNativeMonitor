@@ -21,6 +21,14 @@ import Foundation
 //    so that report is parsed and everything else degrades to
 //    "ECC counters not exposed" instead of a fake zero.
 
+struct LogEntry {
+    /// compact-log time token, e.g. "12:34:21.388".
+    var time: String
+    var level: String   // "E" or "F"
+    var process: String
+    var message: String
+}
+
 struct LogErrorSample {
     /// E / F entries inside the trailing 60 s window.
     var errors60s = 0
@@ -34,6 +42,10 @@ struct LogErrorSample {
     /// memory error at any level — the memory-error subset of the log.
     var memErrors = 0
     var lastMemMessage: String?
+    /// Retained ring of entries (newest first, capped) for the error-list
+    /// window; sourceCounts = per-process counts derived from it, desc.
+    var entries: [LogEntry] = []
+    var sourceCounts: [(process: String, count: Int)] = []
 }
 
 struct EccSample {
@@ -43,6 +55,14 @@ struct EccSample {
     var exposed = false
     var corrected = 0
     var uncorrected = 0
+    /// macOS's private memory-error ledger (voltry-mac recipe): sqlite3 on
+    /// /private/var/db/mmaintenanced/memory_errors.db, table ecc_errors_v2.
+    /// Readable only through sudo (the directory belongs to _mmaintenanced).
+    var ledgerAvailable = false
+    var correctableEvents = 0
+    var correctableCount = 0
+    var uncorrectableEvents = 0
+    var uncorrectableCount = 0
     /// Ready-to-render first line for the widget.
     var statusLine = ""
 }
@@ -85,6 +105,7 @@ final class UnifiedLogSampler {
     private var cached = LogErrorSample()
     private var busy = false
     private var hasScanned = false
+    private var entries: [LogEntry] = []
 
     /// Returns the latest snapshot; the FIRST call scans synchronously (the
     /// tick already runs on a background queue, and a 15-minute window costs
@@ -122,6 +143,7 @@ final class UnifiedLogSampler {
         var sliceE = 0, sliceF = 0
         var tE = totalE, tF = totalF, tMem = totalMem
         var lMsg = lastMsg, lMemMsg = lastMemMsg
+        var newEntries: [LogEntry] = []
         for raw in text.split(separator: "\n") {
             // compact style: "2026-12-13 12:12:59.123456+0300 E kernel[0]: msg"
             // (date and time+offset are ONE token → type at index 2)
@@ -139,12 +161,20 @@ final class UnifiedLogSampler {
             guard type == "E" || type == "F" else { continue }
             if type == "E" { tE += 1; sliceE += 1 } else { tF += 1; sliceF += 1 }
             lMsg = "\(proc) — \(msg)"
+            newEntries.append(LogEntry(time: String(t[1]), level: String(type),
+                                       process: proc, message: msg))
         }
 
         lock.withLock {
             totalE = tE; totalF = tF; totalMem = tMem
             lastMsg = lMsg; lastMemMsg = lMemMsg
             hasScanned = true
+            // newest first, capped ring for the error-list window
+            entries = Array((newEntries.reversed() + entries).prefix(500))
+            var counts: [String: Int] = [:]
+            for e in entries { counts[e.process, default: 0] += 1 }
+            let sc = counts.map { (process: $0.key, count: $0.value) }
+                .sorted { ($0.count, $0.process) > ($1.count, $1.process) }
             slices.append((start: from, end: now, errors: sliceE, faults: sliceF))
             let keep = now.addingTimeInterval(-120)
             slices.removeAll { $0.end < keep }
@@ -166,7 +196,8 @@ final class UnifiedLogSampler {
             cached = LogErrorSample(
                 errors60s: e60, faults60s: f60,
                 totalErrors: tE, totalFaults: tF,
-                lastMessage: lMsg, memErrors: tMem, lastMemMessage: lMemMsg)
+                lastMessage: lMsg, memErrors: tMem, lastMemMessage: lMemMsg,
+                entries: entries, sourceCounts: sc)
         }
     }
 }
@@ -215,16 +246,62 @@ final class MemoryEccSampler {
             }
         }
         if corrected > 0 || uncorrected > 0 { exposed = true }
+
+        // macOS's private memory-error ledger (voltry-mac recipe): the one
+        // real error counter Apple Silicon ships. sudo -n first (cached
+        // ticket / NOPASSWD), then a plain read in case the directory ever
+        // opens up; nil = ledger unreadable → fall through.
+        let ledger = readLedger()
+        let ledgerOn = ledger != nil
+        let cEvents = ledger?.0 ?? 0, cCount = ledger?.1 ?? 0
+        let uEvents = ledger?.2 ?? 0, uCount = ledger?.3 ?? 0
+
         let status: String
-        if exposed {
+        if ledgerOn {
+            status = "macOS memory error log: \(cCount) corrected · \(uCount) uncorrected errors"
+        } else if exposed {
             status = "ECC: \(corrected) corrected · \(uncorrected) uncorrected"
         } else {
             let kind = type.isEmpty ? "RAM" : type
             status = "\(kind)\(man.isEmpty ? "" : " · \(man)") — ECC counters not exposed"
         }
         let s = EccSample(memoryType: type, manufacturer: man, exposed: exposed,
-                          corrected: corrected, uncorrected: uncorrected, statusLine: status)
+                          corrected: corrected, uncorrected: uncorrected,
+                          ledgerAvailable: ledgerOn,
+                          correctableEvents: cEvents, correctableCount: cCount,
+                          uncorrectableEvents: uEvents, uncorrectableCount: uCount,
+                          statusLine: status)
         lock.withLock { cached = s }
+    }
+
+    /// (correctableEvents, correctableCount, uncorrectableEvents, uncorrectableCount)
+    /// from ecc_errors_v2, or nil when the db cannot be opened. The classes
+    /// CTE guarantees both rows even on an empty table (0 = 0 errors).
+    private func readLedger() -> (Int, Int, Int, Int)? {
+        let q = """
+        WITH classes(correctable,label) AS (VALUES(1,'correctable'),(0,'uncorrectable')) \
+        SELECT c.correctable AS correctable, COUNT(e.ID) AS event_rows, \
+        COALESCE(SUM(e.count),0) AS reported_count FROM classes c \
+        LEFT JOIN ecc_errors_v2 e ON e.correctable=c.correctable \
+        GROUP BY c.correctable ORDER BY c.correctable DESC;
+        """
+        let db = "file:/private/var/db/mmaintenanced/memory_errors.db?readonly_shm=1"
+        for prefix in [["/usr/bin/sudo", "-n", "--"], []] {
+            let args = prefix + ["/usr/bin/sqlite3", "-readonly", "-json", db, q]
+            guard let out = runTool(args[0], Array(args.dropFirst())),
+                  let data = out.data(using: .utf8),
+                  let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+                  rows.count == 2 else { continue }
+            var cE = 0, cC = 0, uE = 0, uC = 0
+            for r in rows {
+                let corr = (r["correctable"] as? Int) ?? 0
+                let ev = (r["event_rows"] as? Int) ?? 0
+                let cnt = (r["reported_count"] as? Int) ?? 0
+                if corr == 1 { cE = ev; cC = cnt } else { uE = ev; uC = cnt }
+            }
+            return (cE, cC, uE, uC)
+        }
+        return nil
     }
 
     private func firstInt(_ s: String) -> Int {

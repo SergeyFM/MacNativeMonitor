@@ -295,6 +295,8 @@ enum SelfTest {
             out["ecc"] = [
                 "memoryType": e.memoryType, "manufacturer": e.manufacturer,
                 "exposed": e.exposed, "corrected": e.corrected, "uncorrected": e.uncorrected,
+                "ledgerAvailable": e.ledgerAvailable,
+                "correctableCount": e.correctableCount, "uncorrectableCount": e.uncorrectableCount,
                 "statusLine": e.statusLine,
             ]
         }

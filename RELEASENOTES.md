@@ -19,9 +19,14 @@ mirror the maintainer's live configuration.
   `sysctl`, `nvram` and `system_profiler SPMemoryDataType` (type +
   manufacturer only). Verdict: **Apple Silicon exposes no ECC error
   counters**.
-- The card therefore reports what exists instead of a fake zero:
-  `LPDDR5 · Hynix — ECC counters not exposed`, plus a memory-error counter
-  from the unified log.
+- The card therefore reports what exists instead of a fake zero. What other
+  projects read is macOS's private **memory-error ledger**: `voltry-mac`
+  queries `/private/var/db/mmaintenanced/memory_errors.db` (table
+  `ecc_errors_v2`) through `sudo -u _mmaintenanced sqlite3`. The app
+  adopts the same recipe — `sudo -n` + `sqlite3 -readonly -json`, falling
+  back to the platform report when the db is unreachable — so on a clean
+  machine it reads `macOS memory error log: 0 corrected · 0 uncorrected
+  errors`, plus a memory-error counter from the unified log.
 - On Intel Macs, whose `SPMemoryDataType` carries per-module ECC error
   tables, the sampler parses them and shows corrected / uncorrected counts.
 
@@ -35,6 +40,11 @@ mirror the maintainer's live configuration.
   inside it).
 - Rows: `Errors 60 s: N · Faults 60 s: M`, the newest message, and totals
   including the pre-roll.
+- The little list button next to the card title opens the **error-list
+  window**: a live table of the retained entries (500-entry ring; Time /
+  Level / Process / Message) with a **source filter** — "All" plus every
+  process seen in the ring, sorted by count. The filter selection survives
+  the per-scan count changes (matched by process, not by title).
 
 ### host_statistics64 count fix
 - The memory sampler passed the SDK struct stride (104 `integer_t`) as the

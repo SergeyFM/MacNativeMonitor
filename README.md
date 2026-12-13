@@ -25,7 +25,7 @@ flows — sampled every second, drawn as live graphs, and exportable as a single
 settings file. Everything works without sudo because every metric comes from a
 sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 
-## Features (v0.13)
+## Features (v0.14)
 
 | Section | Data | Source API (sudoless) |
 |---|---|---|
@@ -41,7 +41,7 @@ sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 | Network | rx/tx rates overlaid on one graph + 64-bit totals | `sysctl net.route` / IFMIB counters |
 | Processes | count, top CPU (**10 s average**, list refreshes every 5 s), top memory | `libproc` |
 
-What's new in v0.12–v0.13:
+What's new in v0.12–v0.14:
 
 - **CPU P/E cluster grouping + live frequencies** — per-core bars are split
   into Efficiency/Performance clusters, and a frequency chart plots the
@@ -67,6 +67,19 @@ What's new in v0.12–v0.13:
 - **Fixes** — the right column no longer "jumps": the stretch surplus that
   used to inflate the first card of the shorter column now lands in an
   invisible bottom filler (and, better, in the graphs themselves).
+- **GPU clock graph without a twin percentage series (v0.14)** — the GPU
+  chart plots the raw MHz curve with its axis pinned to the DVFS table's
+  maximum state, so idle and boost clocks stay comparable across timeframes;
+  the utilization percentage stays in the value row ("GPU 1338 MHz (98%)").
+- **Compact header with the version in it (v0.14)** — a single-line
+  `.unifiedCompact` toolbar and the build version appended to the window
+  title ("Mac Native Monitor v0.14.0"), read from the bundle so it cannot
+  drift from Info.plist.
+- **Self-contained README.html + one-file release archive (v0.14)** — the
+  HTML document embeds its screenshots as base64 (one file, renders
+  anywhere), and every release ships as a single clean zip holding exactly
+  the app, README.html, RELEASENOTES.md, settings-example.json and SOURCE.md
+  — no macOS metadata files inside.
 
 ![Settings window](screenshots/settings.png)
 
@@ -144,6 +157,7 @@ model can be shipped to another.
 - [x] v0.11 — memory pressure/compressed/swap rows, segmented disk-space indicator with legend, click-to-open status item with right-click menu, total system power draw + Total graph series
 - [x] v0.12 — CPU P/E cluster grouping, per-cluster + GPU frequency chart (IOReport Core Perf States × `voltage-states*` DVFS tables), GPU MHz readout, DVFS keys in Settings (schema 6)
 - [x] v0.13 — labeled per-volume disk rows, chart captions, GPU frequency-% series, adaptive graph heights (fill-the-window with caps + scroll fallback), GiB RAM, two-column stretch fix
+- [x] v0.14 — GPU MHz-only graph (axis pinned to the DVFS max, % in the value row), compact unified toolbar + version in the window title, self-contained README.html, single clean release archive (app, README.html, RELEASENOTES.md, settings-example.json, SOURCE.md)
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

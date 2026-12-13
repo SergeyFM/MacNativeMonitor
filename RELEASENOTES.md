@@ -1,51 +1,56 @@
-# v0.14.0 — GPU MHz graph, compact header, self-contained release
+# v0.15.0 — Memory Errors & System Errors widgets, log-scan sampler
 
-**v0.14.0** — the GPU chart now plots the raw clock in MHz (the utilization %
-stays in the value row), the window header is shorter and carries the version,
-and the release ships as one clean self-contained archive.
+**v0.15.0** — two new indicators: *Memory Errors* (what the platform really
+exposes about ECC and memory faults) and *System Errors* (unified-log
+health), plus a `host_statistics64` count fix and built-in defaults that
+mirror the maintainer's live configuration.
 
-![Main window](https://github.com/SergeyFM/MacNativeMonitor/releases/download/v0.14.0/main-window.png)
-![Dark mode](https://github.com/SergeyFM/MacNativeMonitor/releases/download/v0.14.0/main-window-dark.png)
+![Error cards](https://raw.githubusercontent.com/SergeyFM/MacNativeMonitor/main/screenshots/main-window-errors.png)
+![Settings — 13 indicator rows](https://raw.githubusercontent.com/SergeyFM/MacNativeMonitor/main/screenshots/settings.png)
 
-## What's new in v0.14.0
+## What's new in v0.15.0
 
-### GPU: frequency graph in absolute MHz
-- The first GPU chart plots the **GPU clock in MHz** (axis pinned to the
-  DVFS table's top state, +5% headroom) instead of utilization % and
-  "% of max" series — the percentage belongs to the readout, the curve
-  belongs to the clock.
-- The value row is unchanged: `GPU 836 MHz (5%) · Memory: 40.7 GB in use /
-  48.6 GB allocated`.
-- The memory chart is unchanged: in-use as % of the GPU's allocated pool.
+### Memory Errors widget — the ECC research
+- Surfaces probed on M2 Ultra (mac14,14): **SMC** (no ECC keys among
+  `ECC0/ECC1/EC0/EC1/MEME/…`), **IORegistry** (only the platform boot flag
+  `l2-ecc-correctable-panic` — L2 cache, not DRAM), **IOReport** (the
+  "AMC Stats" `DCS RAS`/`DCS CAS` channels delta at tens of thousands per
+  second at idle: they are DRAM row/column *command* counters, not errors),
+  `sysctl`, `nvram` and `system_profiler SPMemoryDataType` (type +
+  manufacturer only). Verdict: **Apple Silicon exposes no ECC error
+  counters**.
+- The card therefore reports what exists instead of a fake zero:
+  `LPDDR5 · Hynix — ECC counters not exposed`, plus a memory-error counter
+  from the unified log.
+- On Intel Macs, whose `SPMemoryDataType` carries per-module ECC error
+  tables, the sampler parses them and shows corrected / uncorrected counts.
 
-### GPU memory allocated — what the number means
-- On Apple Silicon there is no separate VRAM: the GPU takes pages from the
-  same physical DRAM pool as the CPU (unified memory architecture).
-- `Alloc system memory` (IOKit `AGXAccelerator` → `PerformanceStatistics`,
-  the same value `nvtop`/`macmon` show) is the footprint the AGX driver has
-  reserved from system RAM for GPU use: window/framebuffer IOSurfaces,
-  textures, compute buffers, command rings, video decode buffers, driver
-  pools — including pages that are allocated but idle.
-- `In use system memory` is the portion actively mapped and touched right
-  now; the difference is reserved-but-idle surface memory the allocator has
-  not returned yet.
-- A big allocation (47–49 GiB on a 64 GiB Mac) is normal: the allocator
-  reserves lazily and every process' surfaces (Chrome tabs, WindowServer,
-  this app) count toward it; under pressure the driver frees and compresses
-  instead of hitting a "VRAM full" wall like a discrete card would.
+### System Errors widget — unified-log health
+- Error entries carry `messageType 16` (level "E"), faults `17` (level "F")
+  — verified by a 24 h census (1.62 M E / 12.8 K F entries).
+- A full 24 h scan times out, so `Sources/Modules/Errors.swift` scans
+  **incrementally**: `log show` over 15 s slices, a synchronous first scan
+  with a 15-minute pre-roll at launch, and a 60 s window that weights each
+  slice by its overlap with the window (the pre-roll never lands wholly
+  inside it).
+- Rows: `Errors 60 s: N · Faults 60 s: M`, the newest message, and totals
+  including the pre-roll.
 
-### Window header
-- `unifiedCompact` toolbar style: same single row of title + buttons,
-  shorter metrics; the content top margin dropped 12 pt → 6 pt.
-- The title bar now reads **Mac Native Monitor v0.14.0**.
+### host_statistics64 count fix
+- The memory sampler passed the SDK struct stride (104 `integer_t`) as the
+  `host_statistics64` buffer count; the kernel expects
+  `HOST_VM_INFO64_COUNT` (62 on macOS 26) and logged an E-level warning
+  **every tick** — "count is larger than expected … likely a bug in
+  MacNativeMonitor". The System Errors widget was counting its own bug;
+  the count is now 62 and the spam is gone.
 
-### Release packaging
-- The release is **one archive** containing: `MacNativeMonitor.app`,
-  `README.html`, `RELEASENOTES.md`, `settings-example.json`, `SOURCE.md`.
-- `README.html` is **self-contained** — every screenshot embedded as a
-  base64 data URI; it renders standalone with no sibling files.
-- The archive is clean: no `.DS_Store`, no `__MACOSX`, no `._*` AppleDouble
-  files.
+### Defaults mirror the maintainer's configuration
+- Built-in defaults (appearance, refresh interval, graph window, window
+  size, widget order, status-bar flags) compile in from his `settings.json`
+  and are re-synced at every release prep; `settings-example.json` in this
+  archive is his live configuration, 13 indicators included.
+- The two new widgets append to the widget catalog, so existing settings
+  files pick them up automatically on next load.
 
 ## Compatibility
 Apple Silicon Macs, macOS 13+. Built with Command Line Tools only
@@ -53,4 +58,4 @@ Apple Silicon Macs, macOS 13+. Built with Command Line Tools only
 window closed.
 
 ## Asset
-`MacNativeMonitor-v0.14.0.zip` — SHA-256 published on the release page.
+`MacNativeMonitor-v0.15.0.zip` — SHA-256 published on the release page.

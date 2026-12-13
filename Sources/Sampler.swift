@@ -16,6 +16,9 @@ struct Sample {
     /// v0.12: P/E cluster + GPU frequencies (nil until the sampler's second
     /// tick establishes its IOReport delta baseline).
     var freq: FrequencySample?
+    /// v0.15: unified-log error/fault counters and the ECC/memory surface.
+    var logErr: LogErrorSample?
+    var ecc: EccSample?
     /// v0.5: OS-level thermal pressure (ProcessInfo.ThermalState):
     /// 0 = nominal, 1 = fair, 2 = serious, 3 = critical.
     var thermalState: Int32 = 0
@@ -122,6 +125,8 @@ final class Sampler {
     private let disk = DiskSampler()
     private let procs = ProcessSampler()
     private let freqSampler: FrequencySampler
+    private let logErr = UnifiedLogSampler()
+    private let ecc = MemoryEccSampler()
     let history = History()
     private var ticking = false
     private var timer: Timer?
@@ -148,6 +153,8 @@ final class Sampler {
         s.net = net.sample()
         s.disk = disk.sample()
         s.freq = freqSampler.sample()
+        s.logErr = logErr.sample()
+        s.ecc = ecc.sample()
         s.thermalState = Int32(ProcessInfo.processInfo.thermalState.rawValue)
         // v0.4: the process list republishes on its own 5 s cadence with
         // 10 s averages; `procsForce` bypasses the cadence (selftest).
@@ -273,6 +280,22 @@ enum SelfTest {
                 "gpuMHz": f.gpuMHz.map({ $0 as Any }) ?? NSNull(),
                 "pCores": f.pCoreCount, "eCores": f.eCoreCount, "mCores": f.mCoreCount,
                 "coreClusters": f.coreClusters.map { c in c == .e ? "e" : (c == .m ? "m" : "p") },
+            ]
+        }
+
+        if let l = s.logErr {
+            out["logerr"] = [
+                "errors60s": l.errors60s, "faults60s": l.faults60s,
+                "totalErrors": l.totalErrors, "totalFaults": l.totalFaults,
+                "memErrors": l.memErrors,
+                "lastMessage": l.lastMessage.map({ $0 as Any }) ?? NSNull(),
+            ]
+        }
+        if let e = s.ecc {
+            out["ecc"] = [
+                "memoryType": e.memoryType, "manufacturer": e.manufacturer,
+                "exposed": e.exposed, "corrected": e.corrected, "uncorrected": e.uncorrected,
+                "statusLine": e.statusLine,
             ]
         }
 

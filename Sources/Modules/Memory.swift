@@ -26,7 +26,13 @@ struct MemorySample {
 
 final class MemorySampler {
     func sample() -> MemorySample? {
-        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.stride / MemoryLayout<integer_t>.stride)
+        // v0.15: pass the KERNEL's HOST_VM_INFO64_COUNT (62 on macOS 26),
+        // not the SDK struct stride (104 integer_t). Passing the larger
+        // stride made the kernel log "host_statistics64() count is larger
+        // than expected (actual:104 > HOST_VM_INFO64_COUNT:62)" every tick
+        // — an E-level message that fed the v0.15 System Errors widget with
+        // its own bug. All fields read below live in the first 62.
+        var count = mach_msg_type_number_t(62)
         var stats = vm_statistics64()
         let rc = withUnsafeMutablePointer(to: &stats) {
             $0.withMemoryRebound(to: integer_t.self, capacity: MemoryLayout<vm_statistics64>.stride / MemoryLayout<integer_t>.stride) {

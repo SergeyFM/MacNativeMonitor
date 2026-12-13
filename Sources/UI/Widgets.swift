@@ -913,6 +913,73 @@ final class BandwidthWidget: MonitorWidget {
     }
 }
 
+// v0.15: macOS errors — unified-log E/F entries via incremental log scans
+// (see Modules/Errors.swift). Rows only, no graph: errors are sparse events,
+// a flat zero line would say less than a counter.
+final class SystemErrorsWidget: MonitorWidget {
+    let id = "syserr"
+    let title = "System Errors"
+    var history: History?
+    private var r1: NSTextField!
+    private var r2: NSTextField!
+    private var r3: NSTextField!
+
+    func makeCard() -> NSView {
+        let (card, box) = WidgetUI.card(title)
+        r1 = WidgetUI.valueRow(box)
+        r2 = WidgetUI.valueRow(box)
+        r3 = WidgetUI.smallRow(box)
+        return card
+    }
+
+    func apply(_ s: Sample) {
+        guard let l = s.logErr else {
+            r1.stringValue = "—"
+            r2.stringValue = "scanning the unified log…"
+            r3.stringValue = ""
+            return
+        }
+        r1.stringValue = String(format: "Errors 60 s: %d · Faults 60 s: %d", l.errors60s, l.faults60s)
+        r2.stringValue = "Last: " + (l.lastMessage.map { String($0.prefix(72)) } ?? "—")
+        r3.stringValue = String(format: "Totals incl. 15 m pre-roll: %d E / %d F", l.totalErrors, l.totalFaults)
+    }
+}
+
+// v0.15: memory errors — the platform ECC report (system_profiler, Intel
+// Macs carry per-module error tables) plus the memory-error subset of the
+// unified log. On Apple Silicon where no ECC counters exist the card says
+// so instead of showing a fake zero.
+final class MemoryErrorsWidget: MonitorWidget {
+    let id = "memerr"
+    let title = "Memory Errors"
+    var history: History?
+    private var r1: NSTextField!
+    private var r2: NSTextField!
+
+    func makeCard() -> NSView {
+        let (card, box) = WidgetUI.card(title)
+        r1 = WidgetUI.valueRow(box)
+        r2 = WidgetUI.valueRow(box)
+        WidgetUI.smallRow(box, text: "Surfaces: system_profiler ECC report + unified log")
+        return card
+    }
+
+    func apply(_ s: Sample) {
+        if let e = s.ecc, !e.statusLine.isEmpty {
+            r1.stringValue = e.statusLine
+        } else {
+            r1.stringValue = "reading the memory report…"
+        }
+        if let l = s.logErr {
+            var line = "Memory errors in log: \(l.memErrors)"
+            if let m = l.lastMemMessage { line += " · last: " + String(m.prefix(48)) }
+            r2.stringValue = line
+        } else {
+            r2.stringValue = "—"
+        }
+    }
+}
+
 // MARK: - Registry
 
 enum WidgetRegistry {
@@ -929,6 +996,8 @@ enum WidgetRegistry {
         case "disks": return DiskWidget()
         case "network": return NetworkWidget()
         case "processes": return ProcessWidget()
+        case "memerr": return MemoryErrorsWidget()
+        case "syserr": return SystemErrorsWidget()
         default: return nil
         }
     }

@@ -177,6 +177,8 @@ enum WidgetCatalog {
         ("bandwidth", "Memory Bandwidth", false, true, "DRAM read/write traffic (memory bandwidth) in GB/s."),
         ("disks", "Disks", false, true, "Disk space used, read/write I/O rates and SSD temperature."),
         ("processes", "Processes", false, false, "Top processes by CPU and memory usage."),
+        ("memerr", "Memory Errors", false, false, "ECC status and memory-error counters: the platform ECC report plus corrected/uncorrectable memory errors seen in the unified log."),
+        ("syserr", "System Errors", false, false, "macOS unified-log health: error and fault counts in the last 60 s, cumulative totals and the newest message."),
     ]
 
     static func isMenuBarCapable(_ id: String) -> Bool {

@@ -25,7 +25,7 @@ flows — sampled every second, drawn as live graphs, and exportable as a single
 settings file. Everything works without sudo because every metric comes from a
 sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 
-## Features (v0.14)
+## Features (v0.15)
 
 | Section | Data | Source API (sudoless) |
 |---|---|---|
@@ -40,6 +40,8 @@ sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 | Disks | **one labeled row per volume (name · used/total · % + capacity bar)** — the boot APFS container's bar splits into its contents (Data/System/VM/Preboot/Recovery/Update), read/write rates overlaid on one graph | `diskutil apfs list -plist` (sudoless), `statfs`, IOBlockStorageDriver statistics |
 | Network | rx/tx rates overlaid on one graph + 64-bit totals | `sysctl net.route` / IFMIB counters |
 | Processes | count, top CPU (**10 s average**, list refreshes every 5 s), top memory | `libproc` |
+| Memory Errors | **ECC status from the platform report** + memory-error counters from the unified log | `system_profiler SPMemoryDataType`, unified log |
+| System Errors | unified-log **E/F counts** (60 s window + totals) and the newest message | `log show` in incremental slices |
 
 What's new in v0.12–v0.14:
 
@@ -81,9 +83,41 @@ What's new in v0.12–v0.14:
   the app, README.html, RELEASENOTES.md, settings-example.json and SOURCE.md
   — no macOS metadata files inside.
 
+What's new in v0.15:
+
+- **Memory Errors & System Errors widgets** — two new indicators:
+  - *Memory Errors* reports what the platform actually exposes. The ECC
+    research probed SMC, IORegistry, IOReport, `sysctl`, `nvram` and
+    `system_profiler`: on Apple Silicon (M2 Ultra) **no ECC error counters
+    exist** — the "AMC Stats" `DCS RAS`/`DCS CAS` channels turn out to be
+    DRAM row/column *command* counters (tens of thousands per second at
+    idle), and the only ECC-named surface is the platform's
+    `l2-ecc-correctable-panic` boot flag (L2 cache, not DRAM). The card
+    therefore says `LPDDR5 · Hynix — ECC counters not exposed` and counts
+    memory-error entries from the unified log; Intel Macs, whose
+    `SPMemoryDataType` carries per-module ECC error tables, get corrected /
+    uncorrected counts parsed from that report.
+  - *System Errors* shows macOS unified-log health: error (`messageType 16`)
+    and fault (`17`) counts in a 60 s window, totals including a 15-minute
+    pre-roll, and the newest message. The scanner reads `log show` in 15 s
+    slices (a full 24 h scan is 1.6 M entries and times out), the first scan
+    runs synchronously at launch, and the 60 s window weights each slice by
+    its overlap so the pre-roll never lands wholly inside the window.
+- **`host_statistics64` count fix** — the app passed the SDK struct stride
+  (104 `integer_t`) as the host_statistics64 buffer count; the kernel
+  expects `HOST_VM_INFO64_COUNT` (62) and warned *every tick* ("count is
+  larger than expected … likely a bug in MacNativeMonitor"). The System
+  Errors widget was literally counting its own bug — now fixed.
+- **Built-in defaults mirror the maintainer's live configuration** —
+  appearance, refresh interval, graph window, window size, widget order and
+  status-bar flags now compile in from his `settings.json` (re-synced at
+  every release), and the new widgets append to the catalog for everyone.
+
 ![Settings window](screenshots/settings.png)
 
 ![Settings — sensor model & DVFS keys](screenshots/settings-sensors.png)
+
+![Memory Errors & System Errors cards](screenshots/main-window-errors.png)
 
 ## Build & run
 
@@ -140,6 +174,10 @@ model can be shipped to another.
   tick only primes baselines.
 - **Settings** — one versioned JSON document (`schemaVersion`), tolerant
   decode (unknown/missing keys fall back to defaults), validated export/import.
+- **Errors** — `Sources/Modules/Errors.swift`: an incremental unified-log
+  scanner (`log show` slices, overlap-weighted 60 s window, synchronous
+  first scan) plus a `system_profiler` ECC-report parser; both degrade to an
+  honest "not exposed" line where the platform carries no counters.
 - **Verification** — `--selftest` prints one pretty-printed JSON sample of
   every sensor and exits 0; metrics were cross-checked against
   [macmon](https://github.com/vladkens/macmon) (see [RESEARCH.md](RESEARCH.md)).
@@ -158,6 +196,7 @@ model can be shipped to another.
 - [x] v0.12 — CPU P/E cluster grouping, per-cluster + GPU frequency chart (IOReport Core Perf States × `voltage-states*` DVFS tables), GPU MHz readout, DVFS keys in Settings (schema 6)
 - [x] v0.13 — labeled per-volume disk rows, chart captions, GPU frequency-% series, adaptive graph heights (fill-the-window with caps + scroll fallback), GiB RAM, two-column stretch fix
 - [x] v0.14 — GPU MHz-only graph (axis pinned to the DVFS max, % in the value row), compact unified toolbar + version in the window title, self-contained README.html, single clean release archive (app, README.html, RELEASENOTES.md, settings-example.json, SOURCE.md)
+- [x] v0.15 — Memory Errors & System Errors widgets (ECC surfaces probed; incremental unified-log scan with overlap-weighted 60 s window), `host_statistics64` count fix, built-in defaults mirror the maintainer's live settings
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

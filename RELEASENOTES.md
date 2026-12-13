@@ -41,10 +41,23 @@ mirror the maintainer's live configuration.
 - Rows: `Errors 60 s: N · Faults 60 s: M`, the newest message, and totals
   including the pre-roll.
 - The little list button next to the card title opens the **error-list
-  window**: a live table of the retained entries (500-entry ring; Time /
+  window**: a live table of the retained entries (30 000-entry ring; Time /
   Level / Process / Message) with a **source filter** — "All" plus every
   process seen in the ring, sorted by count. The filter selection survives
   the per-scan count changes (matched by process, not by title).
+- **Timeframe filter** next to it — last 10 min / last hour / last 24 h /
+  all — because a 10-minute cut on this machine is ~13 K of the ~28 K
+  retained entries at idle noise levels.
+- **Hover bubbles on every column header**: what Time is, what Level means
+  (`E` = error, `messageType 16`; `F` = fault, `17` — a kernel-level
+  failure), what Process is, and that Message expands on click. AppKit's
+  `NSTableHeaderCell` has no tooltip property, so the header view swaps its
+  own tooltip per hovered column.
+- **Click a row to expand its message** over multiple lines (the ring keeps
+  full text; only the table truncates), click again to collapse.
+- **Globe button at the right of every row** opens that message as a Google
+  search in the default browser — for "what does this error even mean"
+  without leaving the table.
 
 ### host_statistics64 count fix
 - The memory sampler passed the SDK struct stride (104 `integer_t`) as the

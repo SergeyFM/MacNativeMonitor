@@ -22,7 +22,11 @@ import Foundation
 //    "ECC counters not exposed" instead of a fake zero.
 
 struct LogEntry {
-    /// compact-log time token, e.g. "12:34:21.388".
+    /// Stable id for the expand/collapse set (survives filter changes).
+    var uid: UInt64 = 0
+    /// Epoch seconds, parsed from the compact-log date+time+offset.
+    var epoch: TimeInterval = 0
+    /// compact-log time token without the UTC offset, e.g. "12:34:21.388".
     var time: String
     var level: String   // "E" or "F"
     var process: String
@@ -106,6 +110,43 @@ final class UnifiedLogSampler {
     private var busy = false
     private var hasScanned = false
     private var entries: [LogEntry] = []
+    private var uidSeq: UInt64 = 0
+
+    /// "2026-12-13" + "13:21:42.862+0300" (offset optional — this machine's
+    /// compact log carries local time without one) → epoch seconds.
+    private static func epoch(date: String, time: String) -> TimeInterval? {
+        var body = time
+        var offSec: Int? = nil
+        if let i = time.lastIndex(where: { $0 == "+" || $0 == "-" }),
+           time.distance(from: i, to: time.endIndex) == 5 {
+            let off = time[time.index(after: i)...]
+            var o = (Int(off.prefix(2)) ?? 0) * 3600 + (Int(off.suffix(2)) ?? 0) * 60
+            if time[i] == "-" { o = -o }
+            offSec = o
+            body = String(time[..<i])
+        }
+        let parts = body.split(separator: ".")
+        let clock = parts[0].split(separator: ":")
+        let dp = date.split(separator: "-")
+        guard clock.count == 3, dp.count == 3,
+              let y = Int(dp[0]), let mo = Int(dp[1]), let d = Int(dp[2]),
+              let h = Int(clock[0]), let mi = Int(clock[1]), let s = Int(clock[2]) else { return nil }
+        var ns = 0
+        if parts.count > 1 {
+            var frac = String(parts[1])
+            if frac.count > 9 { frac = String(frac.prefix(9)) }
+            while frac.count < 9 { frac.append("0") }
+            ns = Int(frac) ?? 0
+        }
+        var cal = Calendar(identifier: .gregorian)
+        if let offSec {
+            cal.timeZone = TimeZone(secondsFromGMT: offSec) ?? cal.timeZone
+        }
+        var dc = DateComponents()
+        dc.year = y; dc.month = mo; dc.day = d
+        dc.hour = h; dc.minute = mi; dc.second = s; dc.nanosecond = ns
+        return cal.date(from: dc)?.timeIntervalSince1970
+    }
 
     /// Returns the latest snapshot; the FIRST call scans synchronously (the
     /// tick already runs on a background queue, and a 15-minute window costs
@@ -161,16 +202,22 @@ final class UnifiedLogSampler {
             guard type == "E" || type == "F" else { continue }
             if type == "E" { tE += 1; sliceE += 1 } else { tF += 1; sliceF += 1 }
             lMsg = "\(proc) — \(msg)"
-            newEntries.append(LogEntry(time: String(t[1]), level: String(type),
-                                       process: proc, message: msg))
+            uidSeq += 1
+            let t1 = String(t[1])
+            newEntries.append(LogEntry(
+                uid: uidSeq,
+                epoch: Self.epoch(date: String(t[0]), time: t1) ?? Date().timeIntervalSince1970,
+                time: t1.split(separator: "+", maxSplits: 1).first.map(String.init) ?? t1,
+                level: String(type), process: proc, message: msg))
         }
 
         lock.withLock {
             totalE = tE; totalF = tF; totalMem = tMem
             lastMsg = lMsg; lastMemMsg = lMemMsg
             hasScanned = true
-            // newest first, capped ring for the error-list window
-            entries = Array((newEntries.reversed() + entries).prefix(500))
+            // newest first, capped ring for the error-list window (big enough
+            // for the 10 min / hour timeframe filters at ~20 entries/s)
+            entries = Array((newEntries.reversed() + entries).prefix(30_000))
             var counts: [String: Int] = [:]
             for e in entries { counts[e.process, default: 0] += 1 }
             let sc = counts.map { (process: $0.key, count: $0.value) }

@@ -41,7 +41,7 @@ sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 | Network | rx/tx rates overlaid on one graph + 64-bit totals | `sysctl net.route` / IFMIB counters |
 | Processes | count, top CPU (**10 s average**, list refreshes every 5 s), top memory | `libproc` |
 | Memory Errors | **macOS memory-error ledger** (`memory_errors.db`: correctable/uncorrected counts) + unified-log memory-error entries | `sudo sqlite3 /private/var/db/mmaintenanced/memory_errors.db`, `system_profiler SPMemoryDataType` |
-| System Errors | unified-log **E/F counts** (60 s window + totals), newest message, and a **filterable error-list window** | `log show` in incremental slices |
+| System Errors | unified-log **E/F counts** (60 s window + totals), newest message, and a **filterable error-list window** (source + timeframe filters, hover-tipped columns, expandable rows, per-row web search) | `log show` in incremental slices |
 
 What's new in v0.12–v0.14:
 
@@ -111,7 +111,12 @@ What's new in v0.15:
     little list button next to the card title opens the **error-list
     window**: a live table of the retained entries (Time / Level / Process /
     Message) with a source filter — "All" plus every process seen in the
-    ring, sorted by count; the selection survives rescan count changes.
+    ring, sorted by count; the selection survives rescan count changes —
+    and a **timeframe filter** (last 10 min / hour / 24 h / all). Every
+    column header carries a hover bubble explaining it (what `E` and `F`
+    mean in Level, and so on); clicking a row expands its message to full
+    width over multiple lines; the globe button at the right of each row
+    opens the message as a Google search in the default browser.
 - **`host_statistics64` count fix** — the app passed the SDK struct stride
   (104 `integer_t`) as the host_statistics64 buffer count; the kernel
   expects `HOST_VM_INFO64_COUNT` (62) and warned *every tick* ("count is
@@ -128,7 +133,7 @@ What's new in v0.15:
 
 ![Memory Errors & System Errors cards](screenshots/main-window-errors.png)
 
-![Error-list window with the source filter set to rapportd](screenshots/errors-list.png)
+![Error-list window: timeframe filter set to "Last 10 min", expanded row, per-row web-search buttons](screenshots/errors-list.png)
 
 ## Build & run
 
@@ -207,7 +212,7 @@ model can be shipped to another.
 - [x] v0.12 — CPU P/E cluster grouping, per-cluster + GPU frequency chart (IOReport Core Perf States × `voltage-states*` DVFS tables), GPU MHz readout, DVFS keys in Settings (schema 6)
 - [x] v0.13 — labeled per-volume disk rows, chart captions, GPU frequency-% series, adaptive graph heights (fill-the-window with caps + scroll fallback), GiB RAM, two-column stretch fix
 - [x] v0.14 — GPU MHz-only graph (axis pinned to the DVFS max, % in the value row), compact unified toolbar + version in the window title, self-contained README.html, single clean release archive (app, README.html, RELEASENOTES.md, settings-example.json, SOURCE.md)
-- [x] v0.15 — Memory Errors & System Errors widgets (memory_errors.db ledger + ECC surfaces probed; incremental unified-log scan with overlap-weighted 60 s window + filterable error-list window), `host_statistics64` count fix, built-in defaults mirror the maintainer's live settings
+- [x] v0.15 — Memory Errors & System Errors widgets (memory_errors.db ledger + ECC surfaces probed; incremental unified-log scan with overlap-weighted 60 s window + error-list window: source & timeframe filters, hover-tipped columns, expandable rows, per-row web search), `host_statistics64` count fix, built-in defaults mirror the maintainer's live settings
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

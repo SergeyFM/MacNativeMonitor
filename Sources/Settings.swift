@@ -26,8 +26,10 @@ struct SensorConfig: Codable, Equatable {
     var gpuTempNamePatterns = ["GPU MTR Temp Sensor", "*GPU*", "PMU2 tdie", "PMU2 tdev"]
     /// Names skipped entirely. (v0.5: "NAND" moved out to ssdTempNamePatterns —
     /// storage temperature now has a dedicated indicator; the exclude list is
-    /// for sensors that should appear nowhere.)
-    var tempExcludeNamePatterns: [String] = []
+    /// for sensors that should appear nowhere. v0.15: the default mirrors the
+    /// maintainer's live config — NAND excluded from the temp lists, reported
+    /// on the Disks card via ssdTempNamePatterns.)
+    var tempExcludeNamePatterns = ["NAND"]
     /// v0.5: captured as the SSD temperature reading (shown on the Disks
     /// card) instead of an anonymous "other" sensor.
     var ssdTempNamePatterns = ["NAND"]
@@ -50,7 +52,8 @@ struct SensorConfig: Codable, Equatable {
     var gpuMemAllocKey = "Alloc system memory"
     var gpuMemInUseKey = "In use system memory"
     /// GPU busy percentage key (v0.3). Optional so v0.2 settings files
-    /// (which lack the key) decode cleanly; nil means "use the default".
+    /// (which lack the key) decode cleanly; a missing key falls back to the
+    /// current default (v0.15), nil only if the file explicitly nulled it.
     var gpuUtilKey: String? = "Device Utilization %"
 
     // v0.12: DVFS table keys on the AppleARMIODevice pmgr node (8-byte
@@ -105,7 +108,7 @@ struct SensorConfig: Codable, Equatable {
         powerWallSMCKey = try c.decodeIfPresent(String.self, forKey: .powerWallSMCKey) ?? d.powerWallSMCKey
         gpuMemAllocKey = try c.decodeIfPresent(String.self, forKey: .gpuMemAllocKey) ?? d.gpuMemAllocKey
         gpuMemInUseKey = try c.decodeIfPresent(String.self, forKey: .gpuMemInUseKey) ?? d.gpuMemInUseKey
-        gpuUtilKey = try c.decodeIfPresent(String.self, forKey: .gpuUtilKey)   // nil → consumer default
+        gpuUtilKey = try c.decodeIfPresent(String.self, forKey: .gpuUtilKey) ?? d.gpuUtilKey
         freqPTableProperty = try c.decodeIfPresent(String.self, forKey: .freqPTableProperty) ?? d.freqPTableProperty
         freqETableProperty = try c.decodeIfPresent(String.self, forKey: .freqETableProperty) ?? d.freqETableProperty
         freqMTableProperty = try c.decodeIfPresent(String.self, forKey: .freqMTableProperty) ?? d.freqMTableProperty
@@ -160,17 +163,19 @@ enum WidgetCatalog {
     /// Settings form hides their "Status bar" checkbox entirely (v0.5).
     /// v0.10: `descDefault` is the indicator's default description — shown as
     /// a hover tooltip in the main window and editable via the Settings ⓘ.
+    /// v0.15 (user rule): order, status-bar flags and descriptions mirror the
+    /// maintainer's live configuration, so a fresh install starts as his.
     static let all: [(id: String, title: String, menuBarDefault: Bool, menuBarCapable: Bool, descDefault: String)] = [
         ("system", "System", false, false, "Chip, core count, macOS version, RAM, uptime and thermal state."),
-        ("cpu", "CPU", true, true, "Overall CPU load, per-core activity grouped into P/E clusters, and cluster + GPU frequency history."),
-        ("memory", "Memory", true, true, "RAM used, wired, compressed, swap and memory pressure."),
-        ("gpu", "GPU", false, true, "GPU utilization, frequency and video memory in use / allocated."),
-        ("temps", "Temperatures", true, true, "CPU and GPU die temperatures from thermal sensors."),
-        ("fans", "Fans", false, true, "Fan speeds in RPM read from the SMC."),
         ("power", "Power", true, true, "Power draw in watts: chip total, CPU/GPU rails and wall input."),
+        ("cpu", "CPU", true, true, "Overall CPU load, per-core activity and load history."),
+        ("gpu", "GPU", true, true, "GPU utilization and video memory in use / allocated."),
+        ("network", "Network", false, true, "Network receive/transmit rates and totals since launch."),
+        ("temps", "Temperatures", true, true, "CPU and GPU die temperatures from thermal sensors."),
+        ("fans", "Fans", true, true, "Fan speeds in RPM read from the SMC."),
+        ("memory", "Memory", true, true, "RAM used, wired, compressed, swap and memory pressure."),
         ("bandwidth", "Memory Bandwidth", false, true, "DRAM read/write traffic (memory bandwidth) in GB/s."),
         ("disks", "Disks", false, true, "Disk space used, read/write I/O rates and SSD temperature."),
-        ("network", "Network", false, true, "Network receive/transmit rates and totals since launch."),
         ("processes", "Processes", false, false, "Top processes by CPU and memory usage."),
     ]
 
@@ -206,17 +211,19 @@ struct MonitorSettings: Codable, Equatable {
     static let currentSchemaVersion = 6   // v0.12: freqP/E/M/GPUTableProperty sensor keys
 
     var schemaVersion = MonitorSettings.currentSchemaVersion
+    /// v0.15 (user rule): the built-in defaults mirror the maintainer's live
+    /// settings.json, so a fresh install starts as his configuration.
     /// "system" | "dark" | "light"
-    var appearance = "system"
-    var refreshInterval: Double = 1.0
+    var appearance = "light"
+    var refreshInterval: Double = 0.5
     /// v0.4: time window (seconds) every graph displays. The dropdown in
     /// Settings → General writes this; all charts read it live.
-    var graphWindowSeconds: Double = 120
+    var graphWindowSeconds: Double = 60
     var sensors = SensorConfig()
     var widgets = WidgetCatalog.defaultWidgets()
     /// v0.3: main window content size, persisted across launches.
-    var windowWidth: Double = 460
-    var windowHeight: Double = 760
+    var windowWidth: Double = 1144
+    var windowHeight: Double = 977
 
     // Sanity bounds for the persisted window size (a 0×0 or 20000×20000
     // window helps nobody).
@@ -251,13 +258,13 @@ struct MonitorSettings: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? MonitorSettings.currentSchemaVersion
-        appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? "system"
-        refreshInterval = try c.decodeIfPresent(Double.self, forKey: .refreshInterval) ?? 1.0
-        graphWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .graphWindowSeconds) ?? 120
+        appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? "light"
+        refreshInterval = try c.decodeIfPresent(Double.self, forKey: .refreshInterval) ?? 0.5
+        graphWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .graphWindowSeconds) ?? 60
         sensors = try c.decodeIfPresent(SensorConfig.self, forKey: .sensors) ?? SensorConfig()
         widgets = try c.decodeIfPresent([WidgetConfig].self, forKey: .widgets) ?? WidgetCatalog.defaultWidgets()
-        windowWidth = try c.decodeIfPresent(Double.self, forKey: .windowWidth) ?? 460
-        windowHeight = try c.decodeIfPresent(Double.self, forKey: .windowHeight) ?? 760
+        windowWidth = try c.decodeIfPresent(Double.self, forKey: .windowWidth) ?? 1144
+        windowHeight = try c.decodeIfPresent(Double.self, forKey: .windowHeight) ?? 977
     }
 
     /// Drop unknown widget ids, append catalog widgets missing from the list.

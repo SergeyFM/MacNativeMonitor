@@ -157,7 +157,10 @@ window, a right click shows a small Settings… / About / Quit menu. Every
 indicator enabled under Settings ▸ Widgets contributes one fixed-width
 icon+value part to that item; rate parts read as `R/W` pairs (v0.16) and a
 rolling-average window (Settings ▸ General ▸ Status smoothing) smooths every
-value so single-sample spikes stop flickering the menu bar.
+value so single-sample spikes stop flickering the menu bar. Since v0.16c the
+fields are right-aligned to a constant character count and widgets join with
+a uniform gutter, so spacing between indicators is even and the line never
+slides left/right when a value changes digit count.
 Configuration lives in
 `~/Library/Application Support/MacNativeMonitor/settings.json` and can be
 exported/imported as a single JSON file (Settings ▸ Export…/Import…). The file
@@ -218,6 +221,7 @@ model can be shipped to another.
 - [x] v0.14 — GPU MHz-only graph (axis pinned to the DVFS max, % in the value row), compact unified toolbar + version in the window title, self-contained README.html, single clean release archive (app, README.html, RELEASENOTES.md, settings-example.json, SOURCE.md)
 - [x] v0.15 — Memory Errors & System Errors widgets (memory_errors.db ledger + ECC surfaces probed; incremental unified-log scan with overlap-weighted 60 s window + error-list window: source & timeframe filters, hover-tipped columns, expandable rows, per-row web search), `host_statistics64` count fix, built-in defaults mirror the maintainer's live settings
 - [x] v0.16 — status line: Disks indicator = boot-volume free space + read/write rates, Network = globe icon with a simple `R/W` pair, Memory Bandwidth = read/write pair instead of a summed total; rolling-average smoothing for every menu-bar value with a Settings ▸ General window popup (schema 7)
+- [x] v0.16c — status-line polish: even inter-widget gutters, constant-width right-aligned fields (the line no longer slides when a value changes digit count), 🧠 Memory + 💨 Bandwidth icons, smaller menu-bar font
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

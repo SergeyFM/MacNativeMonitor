@@ -370,15 +370,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
                 guard let b = s.bw else { return nil }
                 // v0.16: read AND write as a pair, like the card — the old
                 // sum hid the direction (write stays ~0 on most workloads).
+                // v0.16b: the pair is ONE padded field (slash hugs both
+                // numbers, slack goes to the trailing column gap) and the
+                // icon is a single glyph — ⇅ read as two icons stacked.
                 let r = statusSmoother.value("bw.r", b.readGBs * 1e9, capacity: cap)
                 let w = statusSmoother.value("bw.w", b.writeGBs * 1e9, capacity: cap)
-                return "⇅" + lpad(Fmt.compact(r), 5) + "/" + lpad(Fmt.compact(w), 5)
+                return "📶" + lpad(Fmt.compact(r) + "/" + Fmt.compact(w), 11)
             case "network":
                 guard let n = s.net else { return nil }
-                // v0.16: globe icon + a simple "R/W" pair (was bare ↓/↑ arrows).
+                // v0.16: globe icon + a simple "R/W" pair (was bare ↓/↑ arrows);
+                // v0.16b: tight pair, slack in the trailing column gap.
                 let r = statusSmoother.value("net.r", n.rxBytesPerSec, capacity: cap)
                 let t = statusSmoother.value("net.t", n.txBytesPerSec, capacity: cap)
-                return "🌐" + lpad(Fmt.compact(r), 5) + "/" + lpad(Fmt.compact(t), 5)
+                return "🌐" + lpad(Fmt.compact(r) + "/" + Fmt.compact(t), 11)
             case "fans":
                 guard let f = s.fans, !f.isEmpty else { return nil }
                 let rpms = f.enumerated().map { i, fan in
@@ -390,12 +394,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
                 guard let d = s.disk, let r = d.readRate, let w = d.writeRate else { return nil }
                 // v0.16: "[icon] <free space> <R>/<W>" — free space of the
                 // largest (boot) volume first, then the I/O rates.
+                // v0.16b: one padded field — the slash hugs the rates and the
+                // slack sits in the trailing column gap, not between values.
                 let free = d.volumes.max(by: { $0.total < $1.total }).map { Double($0.available) } ?? 0
                 let fv = statusSmoother.value("disk.free", free, capacity: cap)
                 let rv = statusSmoother.value("disk.r", r, capacity: cap)
                 let wv = statusSmoother.value("disk.w", w, capacity: cap)
-                return "💾" + lpad(Fmt.compact(fv), 6) + " "
-                    + lpad(Fmt.compact(rv), 5) + "/" + lpad(Fmt.compact(wv), 5)
+                return "💾" + lpad(Fmt.compact(fv) + " " + Fmt.compact(rv) + "/" + Fmt.compact(wv), 16)
             default:
                 return nil
             }

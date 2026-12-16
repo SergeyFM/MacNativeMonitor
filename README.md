@@ -48,8 +48,9 @@ What's new in v0.16:
 - **Status line rebuilt end to end** — the menu-bar readout is now the same
   data contract as the cards:
   - *Disks* leads with the boot volume's free space, then read/write rates;
-    *Network* is a globe plus a simple `R/W` pair; *Memory Bandwidth* is a
+    *Network* is a globe plus a simple `R W` pair; *Memory Bandwidth* is a
     read/write pair instead of a summed total (the sum hid the direction).
+    Pairs are space-separated since v0.16i — no slash.
   - Every value passes a rolling-average ring (Settings ▸ General ▸ Status
     smoothing, 0–30 s, schema 7), so single-sample spikes stop flickering
     the menu bar.
@@ -66,8 +67,10 @@ What's new in v0.16:
   `gauge.with.needle`, `internaldrive`), template-tinted like the rest of
   the menu bar, in AvenirNextCondensed-Medium (tabular digits, ~25 %
   narrower than the monospaced system face). The line fell 806 → 434 px;
-  fields stay constant-width and icons sit flush against their values, so
-  nothing slides when a value changes digit count.
+  fields stay constant-width — v0.16i pads each field with an invisible
+  spacer attachment up to its format's worst-case width, so the line holds
+  one pixel width while every value churns — and icons sit flush against
+  their values.
 - **Vertical centering, measured per symbol** — each SF Symbol's ink box is
   measured at runtime and offset so the symbol's center lands on the
   digits' midline; the text is lifted with a per-run `baselineOffset`.
@@ -115,9 +118,10 @@ The app has no icon-less daemon: it runs as a regular windowed app plus a
 menu-bar status item — a left click on the item opens or re-focuses the
 window, a right click shows a small Settings… / About / Quit menu. Every
 indicator enabled under Settings ▸ Widgets contributes one fixed-width
-icon+value part to that item; rate parts read as `R/W` pairs (v0.16) and a
-rolling-average window (Settings ▸ General ▸ Status smoothing) smooths every
-value so single-sample spikes stop flickering the menu bar. The power part is
+icon+value part to that item; rate parts read as space-separated `R W`
+pairs (v0.16); a rolling-average window (Settings ▸ General ▸ Status
+smoothing) smooths every value so single-sample spikes stop flickering the
+menu bar. The power part is
 the POWER card's headline (SMC `PDTR` wall total), so menu bar and card never
 disagree. Since v0.16e the parts are monochrome **SF Symbols** (`bolt.fill`,
 `cpu`, `display`, `thermometer`, `fanblades`, `network`, `memorychip`,
@@ -192,6 +196,7 @@ model can be shipped to another.
 - [x] v0.16e — status line on monochrome SF Symbols with a condensed tabular-numeral font (line 434 px, icon flush against values); Dock-tile reopen brings the window back; ⓘ sheet rebuilt (3-line description box + brief field)
 - [x] v0.16f/g — status-line vertical centering: per-run `baselineOffset` lifts the text to the bar's middle; every SF Symbol's ink box is measured at runtime and offset so the symbol's center lands on the digits' midline (the drive glyph used to ride low)
 - [x] v0.16h — status-bar power shows the POWER card headline (SMC `PDTR` wall total, chip rails as fallback) — the two surfaces agree on every tick
+- [x] v0.16i — status line never slides: every field pads to its worst-case width with an invisible spacer attachment (space- and digit-widths differ in the condensed face, so char-count padding moved widgets); R/W pairs lose the slash for a plain space
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

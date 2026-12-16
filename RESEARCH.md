@@ -183,6 +183,16 @@ findings that settled the design:
   total — same ⚡ icon, different numbers (≈62 W vs ≈101 W at the same
   tick). Both surfaces now read `dcInWatts ?? chipWatts`; the 5 s smoothing
   ring explains any residual transient difference.
+- **The sliding status line (v0.16i)**: char-count padding assumed a space
+  and a digit occupy the same width. In AvenirNextCondensed-Medium they do
+  not — space 2.09 pt, digit 5.30 pt, and "M"/"%"/"W" run wider than a
+  digit (23.9 pt for "239M" vs 21.2 pt for four digits) — so equal-length
+  fields rendered at different pixel widths and every widget after a
+  changing value moved (measured: 427→414 px across ticks). Fix: each
+  field is an attributed run — the value plus a clear 1×1 attachment whose
+  width completes the field to its format's worst-case string width;
+  values beyond the worst case expand the field instead. Verified: 12/12
+  ticks at one pixel width (466 px) while every value churned.
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

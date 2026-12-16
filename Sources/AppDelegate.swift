@@ -302,12 +302,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
     /// the icon sits FLUSH against its value (no drifting gap when the value
     /// changes width) while the part keeps a constant character count, so the
     /// menu-bar item length stays stable — the v0.5 guarantee, preserved.
-    /// v0.16e: left-aligned field padding — the icon sits FLUSH against its
-    /// value (the v0.9 rule: ownership never ambiguous, no drifting gap).
-    /// The slack of a constant-width field moves to the trailing edge, i.e.
-    /// into the gap BEFORE the next widget instead of between icon and value.
-    private func lpad(_ s: String, _ w: Int) -> String {
-        s.count >= w ? s : s + String(repeating: " ", count: w - s.count)
+    /// v0.16i: field padding with INVISIBLE spacers. Trailing spaces were
+    /// the slide bug: in the condensed face a space advance (2.09 pt) is
+    /// narrower than a digit (5.30 pt), so "3G" + two pad spaces and "276G"
+    /// hold the same CHAR count but different pixel width — every widget
+    /// after a changing field moved with it. Each field now pads with a
+    /// clear 1×1 attachment up to a FIXED target width, so a field occupies
+    /// identical pixels at every value up to that target; a value wider
+    /// than its target expands it instead ("leave enough place for possible
+    /// values, let it expand on unexpectedly big ones").
+    /// Targets are per-format WORST-CASE widths, not 4×digit: in this face
+    /// "M", "%" and "W" are wider than a digit, so "239M" (23.9 pt) would
+    /// overflow a 4-digit field (21.2 pt) and shove everything after it.
+    private static func strW(_ s: String) -> CGFloat {
+        (s as NSString).size(withAttributes: [.font: statusFont]).width
+    }
+    private static let wPCT = strW("100%")
+    private static let wWATT = strW("999W")
+    private static let wTEMP = strW("999°")
+    private static let wFAN = strW("9999")
+    private static let wSIZE = strW("999M")
+    private static let clearImg: NSImage = {
+        let i = NSImage(size: NSSize(width: 1, height: 1))
+        i.lockFocus()
+        NSColor.clear.set()
+        NSRect(x: 0, y: 0, width: 1, height: 1).fill()
+        i.unlockFocus()
+        return i
+    }()
+    private func field(_ s: String, _ target: CGFloat) -> NSAttributedString {
+        let attrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont, .baselineOffset: 0.7]
+        let out = NSMutableAttributedString(string: s, attributes: attrs)
+        let vw = (s as NSString).size(withAttributes: [.font: Self.statusFont]).width
+        if target > vw {
+            let att = NSTextAttachment()
+            att.image = Self.clearImg
+            att.bounds = NSRect(x: 0, y: 0, width: target - vw, height: 1)
+            out.append(NSAttributedString(attachment: att))
+        }
+        return out
+    }
+    /// v0.16i: R/W pairs read as "<r> <w>" — a plain space replaces the
+    /// slash; both halves keep their own fixed-width field.
+    private func pair(_ r: String, _ w: String) -> NSAttributedString {
+        let out = NSMutableAttributedString(attributedString: field(r, Self.wSIZE))
+        out.append(NSAttributedString(string: " ", attributes: [.font: Self.statusFont]))
+        out.append(field(w, Self.wSIZE))
+        return out
     }
 
     /// v0.16c: uniform gutter between status-line widgets.
@@ -443,28 +484,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         let iv = max(0.2, settings.refreshInterval)
         let cap = settings.statusSmoothSeconds <= 0
             ? 1 : max(1, Int((settings.statusSmoothSeconds / iv).rounded()))
-        func part(for id: String) -> (sym: String, fallback: String, text: String)? {
+        func part(for id: String) -> (sym: String, fallback: String, text: NSAttributedString)? {
             switch id {
             case "cpu":
                 guard let c = s.cpu else { return nil }
                 let v = statusSmoother.value("cpu", c.totalPct, capacity: cap)
-                return ("cpu", "💻", lpad(String(format: "%d%%", Int(v.rounded())), 4))
+                return ("cpu", "💻", field(String(format: "%d%%", Int(v.rounded())), Self.wPCT))
             case "memory":
                 guard let m = s.mem else { return nil }
                 let v = statusSmoother.value("mem", Double(m.usedBytes), capacity: cap)
-                return ("memorychip", "💭", lpad(Fmt.compactShort(v), 4))
+                return ("memorychip", "💭", field(Fmt.compactShort(v), Self.wSIZE))
             case "gpu":
                 guard let g = s.gpu else { return nil }
                 if let u = g.utilPct {
                     let v = statusSmoother.value("gpu", u, capacity: cap)
-                    return ("display", "🎮", lpad(String(format: "%d%%", Int(v.rounded())), 4))
+                    return ("display", "🎮", field(String(format: "%d%%", Int(v.rounded())), Self.wPCT))
                 }
                 let v = statusSmoother.value("gpu.mem", Double(g.inUseBytes), capacity: cap)
-                return ("display", "🎮", lpad(String(format: "%.0fG", v / 1e9), 4))
+                return ("display", "🎮", field(String(format: "%.0fG", v / 1e9), Self.wSIZE))
             case "temps":
                 guard let t = s.temp, let v0 = t.cpuMax ?? t.gpuMax else { return nil }
                 let v = statusSmoother.value("temp", v0, capacity: cap)
-                return ("thermometer", "🌡", lpad(String(format: "%d°", Int(v.rounded())), 4))
+                return ("thermometer", "🌡", field(String(format: "%d°", Int(v.rounded())), Self.wTEMP))
             case "power":
                 guard let p = s.power else { return nil }
                 // v0.16h: the status line shows the SAME headline as the
@@ -473,40 +514,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
                 // two surfaces disagreed on every tick (62 W vs 101 W).
                 guard let w0 = p.dcInWatts ?? p.chipWatts else { return nil }
                 let w = statusSmoother.value("power", w0, capacity: cap)
-                return ("bolt.fill", "⚡", lpad(String(format: "%.0fW", w), 4))
+                return ("bolt.fill", "⚡", field(String(format: "%.0fW", w), Self.wWATT))
             case "bandwidth":
                 guard let b = s.bw else { return nil }
                 // v0.16: read AND write as a pair, like the card — the old
                 // sum hid the direction (write stays ~0 on most workloads).
+                // v0.16i: the pair separator is a plain space, not a slash.
                 let r = statusSmoother.value("bw.r", b.readGBs * 1e9, capacity: cap)
                 let w = statusSmoother.value("bw.w", b.writeGBs * 1e9, capacity: cap)
                 return ("gauge.with.needle", "💨",
-                        lpad(Fmt.compactShort(r), 4) + "/" + lpad(Fmt.compactShort(w), 4))
+                        pair(Fmt.compactShort(r), Fmt.compactShort(w)))
             case "network":
                 guard let n = s.net else { return nil }
-                // v0.16: globe + a simple "R/W" pair (was bare ↓/↑ arrows).
+                // v0.16: globe + a simple "R W" pair (was bare ↓/↑ arrows).
                 let r = statusSmoother.value("net.r", n.rxBytesPerSec, capacity: cap)
                 let t = statusSmoother.value("net.t", n.txBytesPerSec, capacity: cap)
-                return ("network", "🌐",
-                        lpad(Fmt.compactShort(r), 4) + "/" + lpad(Fmt.compactShort(t), 4))
+                return ("network", "🌐", pair(Fmt.compactShort(r), Fmt.compactShort(t)))
             case "fans":
                 guard let f = s.fans, !f.isEmpty else { return nil }
-                let rpms = f.enumerated().map { i, fan in
+                let out = NSMutableAttributedString()
+                for (i, fan) in f.enumerated() {
+                    if i > 0 {
+                        out.append(NSAttributedString(string: " ", attributes: [.font: Self.statusFont]))
+                    }
                     let v = statusSmoother.value("fan.\(i)", Double(fan.currentRPM), capacity: cap)
-                    return lpad(String(format: "%.0f", v), 4)
+                    out.append(field(String(format: "%.0f", v), Self.wFAN))
                 }
-                return ("fanblades", "🌀", rpms.joined(separator: " "))
+                return ("fanblades", "🌀", out)
             case "disks":
                 guard let d = s.disk, let r = d.readRate, let w = d.writeRate else { return nil }
-                // v0.16: "[icon] <free space> <R>/<W>" — free space of the
-                // largest (boot) volume first, then the I/O rates.
+                // v0.16: "<free space> <R> <W>" — free space of the largest
+                // (boot) volume first, then the I/O rates. Every field is
+                // four digits wide like the rest of the line; the rare
+                // five-char value (compactShort's G branch tops out at
+                // 9995G) expands its field instead of padding the gap.
                 let free = d.volumes.max(by: { $0.total < $1.total }).map { Double($0.available) } ?? 0
                 let fv = statusSmoother.value("disk.free", free, capacity: cap)
                 let rv = statusSmoother.value("disk.r", r, capacity: cap)
                 let wv = statusSmoother.value("disk.w", w, capacity: cap)
-                return ("internaldrive", "💾",
-                        lpad(Fmt.compactShort(fv), 4) + " "
-                        + lpad(Fmt.compactShort(rv), 4) + "/" + lpad(Fmt.compactShort(wv), 4))
+                let out = NSMutableAttributedString(attributedString: field(Fmt.compactShort(fv), Self.wSIZE))
+                out.append(NSAttributedString(string: " ", attributes: [.font: Self.statusFont]))
+                out.append(field(Fmt.compactShort(rv), Self.wSIZE))
+                out.append(NSAttributedString(string: " ", attributes: [.font: Self.statusFont]))
+                out.append(field(Fmt.compactShort(wv), Self.wSIZE))
+                return ("internaldrive", "💾", out)
             default:
                 return nil
             }
@@ -526,7 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         for (i, p) in parts.enumerated() {
             if i > 0 { attr.append(NSAttributedString(string: Self.statusGutter, attributes: attrs)) }
             attr.append(statusSymbolRun(p.sym, fallback: p.fallback))
-            attr.append(NSAttributedString(string: p.text, attributes: attrs))
+            attr.append(p.text)
         }
         button.attributedTitle = attr
     }

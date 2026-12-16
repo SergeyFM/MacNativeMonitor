@@ -132,8 +132,9 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
 <li><strong>Status line rebuilt end to end</strong> — the menu-bar readout is now the same
   data contract as the cards:</li>
 <li><em>Disks</em> leads with the boot volume's free space, then read/write rates;
-    <em>Network</em> is a globe plus a simple <code>R/W</code> pair; <em>Memory Bandwidth</em> is a
-    read/write pair instead of a summed total (the sum hid the direction).</li>
+    <em>Network</em> is a globe plus a simple <code>R W</code> pair; <em>Memory Bandwidth</em> is a
+    read/write pair instead of a summed total (the sum hid the direction).
+    Pairs are space-separated since v0.16i — no slash.</li>
 <li>Every value passes a rolling-average ring (Settings ▸ General ▸ Status
     smoothing, 0–30 s, schema 7), so single-sample spikes stop flickering
     the menu bar.</li>
@@ -150,8 +151,10 @@ sudoless API (see <a href="RESEARCH.md">RESEARCH.md</a> for the exact recipe of 
   <code>gauge.with.needle</code>, <code>internaldrive</code>), template-tinted like the rest of
   the menu bar, in AvenirNextCondensed-Medium (tabular digits, ~25 %
   narrower than the monospaced system face). The line fell 806 → 434 px;
-  fields stay constant-width and icons sit flush against their values, so
-  nothing slides when a value changes digit count.</li>
+  fields stay constant-width — v0.16i pads each field with an invisible
+  spacer attachment up to its format's worst-case width, so the line holds
+  one pixel width while every value churns — and icons sit flush against
+  their values.</li>
 <li><strong>Vertical centering, measured per symbol</strong> — each SF Symbol's ink box is
   measured at runtime and offset so the symbol's center lands on the
   digits' midline; the text is lifted with a per-run <code>baselineOffset</code>.</li>
@@ -188,9 +191,10 @@ open build/MacNativeMonitor.app
 menu-bar status item — a left click on the item opens or re-focuses the
 window, a right click shows a small Settings… / About / Quit menu. Every
 indicator enabled under Settings ▸ Widgets contributes one fixed-width
-icon+value part to that item; rate parts read as <code>R/W</code> pairs (v0.16) and a
-rolling-average window (Settings ▸ General ▸ Status smoothing) smooths every
-value so single-sample spikes stop flickering the menu bar. The power part is
+icon+value part to that item; rate parts read as space-separated <code>R W</code>
+pairs (v0.16); a rolling-average window (Settings ▸ General ▸ Status
+smoothing) smooths every value so single-sample spikes stop flickering the
+menu bar. The power part is
 the POWER card's headline (SMC <code>PDTR</code> wall total), so menu bar and card never
 disagree. Since v0.16e the parts are monochrome <strong>SF Symbols</strong> (<code>bolt.fill</code>,
 <code>cpu</code>, <code>display</code>, <code>thermometer</code>, <code>fanblades</code>, <code>network</code>, <code>memorychip</code>,
@@ -264,6 +268,7 @@ model can be shipped to another.</p>
 <li>[x] v0.16e — status line on monochrome SF Symbols with a condensed tabular-numeral font (line 434 px, icon flush against values); Dock-tile reopen brings the window back; ⓘ sheet rebuilt (3-line description box + brief field)</li>
 <li>[x] v0.16f/g — status-line vertical centering: per-run <code>baselineOffset</code> lifts the text to the bar's middle; every SF Symbol's ink box is measured at runtime and offset so the symbol's center lands on the digits' midline (the drive glyph used to ride low)</li>
 <li>[x] v0.16h — status-bar power shows the POWER card headline (SMC <code>PDTR</code> wall total, chip rails as fallback) — the two surfaces agree on every tick</li>
+<li>[x] v0.16i — status line never slides: every field pads to its worst-case width with an invisible spacer attachment (space- and digit-widths differ in the condensed face, so char-count padding moved widgets); R/W pairs lose the slash for a plain space</li>
 <li>[ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in <a href="research/gpu-absolute-parameters.md">research/gpu-absolute-parameters.md</a>)</li>
 </ul>
 <h2>Credits / prior art</h2>

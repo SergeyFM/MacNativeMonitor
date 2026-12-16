@@ -319,8 +319,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
     /// smaller, so the line is compact without losing column alignment.
     /// Falls back to the system monospaced font where the face is missing.
     static let statusFont: NSFont =
-        NSFont(name: "AvenirNextCondensed-Medium", size: NSFont.systemFontSize - 3)
-        ?? .monospacedSystemFont(ofSize: NSFont.systemFontSize - 3, weight: .regular)
+        NSFont(name: "AvenirNextCondensed-Medium", size: NSFont.systemFontSize - 2)
+        ?? .monospacedSystemFont(ofSize: NSFont.systemFontSize - 2, weight: .regular)
 
     /// v0.16e: one SF Symbol run for a status part — monochrome, template-
     /// tinted, the generally accepted small-size icon set (cpu, memorychip,
@@ -333,10 +333,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
             img.isTemplate = true
             let att = NSTextAttachment()
             att.image = img
-            att.bounds = NSRect(x: 0, y: -1.5, width: img.size.width, height: img.size.height)
+            // v0.16f: sink the symbol so its vertical CENTER matches the
+            // digits' center (x-height midline), instead of riding high on
+            // the baseline; the text stays where the cell puts it.
+            att.bounds = NSRect(x: 0, y: -3, width: img.size.width, height: img.size.height)
             return NSAttributedString(attachment: att)
         }
-        return NSAttributedString(string: fallback + " ", attributes: [.font: Self.statusFont])
+        return NSAttributedString(string: fallback + " ", attributes: [.font: Self.statusFont, .baselineOffset: 1.5])
     }
 
     /// v0.16: light rolling average for the status line. Each metric keeps a
@@ -458,7 +461,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         }
         // v0.16e: attributed line — SF Symbol attachment, flush value text,
         // uniform gutter. Constant field widths keep the item length stable.
-        let attrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont]
+        // v0.16f: the status-cell pins the baseline, so the text is lifted
+        // with a per-run baselineOffset and the symbol is sunk with the
+        // attachment bounds until both vertical centers sit mid-bar.
+        let attrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont, .baselineOffset: 1.5]
         let attr = NSMutableAttributedString()
         for (i, p) in parts.enumerated() {
             if i > 0 { attr.append(NSAttributedString(string: Self.statusGutter, attributes: attrs)) }

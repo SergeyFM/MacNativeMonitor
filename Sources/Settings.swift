@@ -227,7 +227,7 @@ struct MonitorSettings: Codable, Equatable {
     /// v0.10 (5): per-widget `desc` field — read tolerantly, so files from
     /// older versions load unchanged and gain catalog-default descriptions.
     /// v0.16d (8): per-widget `brief` field (one-line description).
-    static let currentSchemaVersion = 8   // v0.16d: widget brief descriptions
+    static let currentSchemaVersion = 9   // v0.16k: graph bucket-averaging toggle
 
     var schemaVersion = MonitorSettings.currentSchemaVersion
     /// v0.15 (user rule): the built-in defaults mirror the maintainer's live
@@ -242,6 +242,10 @@ struct MonitorSettings: Codable, Equatable {
     /// menu-bar status line, so single-sample spikes stop flickering the
     /// readout. 0 = Off (raw values). The Settings → General popup writes it.
     var statusSmoothSeconds: Double = 5
+    /// v0.16k: bucket-average series points on long timeframes so a 3 h /
+    /// 6 h window stays a readable line instead of a noise band (off draws
+    /// every raw sample). On by default; Settings → General checkbox.
+    var graphAvgPoints = true
     var sensors = SensorConfig()
     var widgets = WidgetCatalog.defaultWidgets()
     /// v0.3: main window content size, persisted across launches.
@@ -264,6 +268,7 @@ struct MonitorSettings: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case schemaVersion, appearance, refreshInterval, graphWindowSeconds
         case statusSmoothSeconds
+        case graphAvgPoints
         case sensors, widgets
         case windowWidth, windowHeight
     }
@@ -293,6 +298,7 @@ struct MonitorSettings: Codable, Equatable {
         refreshInterval = try c.decodeIfPresent(Double.self, forKey: .refreshInterval) ?? 0.5
         graphWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .graphWindowSeconds) ?? 60
         statusSmoothSeconds = try c.decodeIfPresent(Double.self, forKey: .statusSmoothSeconds) ?? 5
+        graphAvgPoints = try c.decodeIfPresent(Bool.self, forKey: .graphAvgPoints) ?? true
         sensors = try c.decodeIfPresent(SensorConfig.self, forKey: .sensors) ?? SensorConfig()
         widgets = try c.decodeIfPresent([WidgetConfig].self, forKey: .widgets) ?? WidgetCatalog.defaultWidgets()
         windowWidth = try c.decodeIfPresent(Double.self, forKey: .windowWidth) ?? 1144

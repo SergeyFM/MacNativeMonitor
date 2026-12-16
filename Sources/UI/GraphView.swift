@@ -237,9 +237,6 @@ final class GraphView: NSView {
     // MARK: drawing
 
     private static let gridAlpha: CGFloat = 0.10   // "very light" grid
-    /// v0.7: cap on points drawn per series — 6 h windows are decimated to
-    /// this density; past ~4 pts/px every sample is invisible anyway.
-    private static let maxDrawPoints = 4000
 
     /// Smooth-step easing for the newest segment growing into place (v0.4).
     private static func easeOutCubic(_ t: Double) -> Double {
@@ -350,8 +347,12 @@ final class GraphView: NSView {
         let fracRaw = max(0.0, min(2.0, elapsed / sps))
 
         func point(_ s: Series, _ i: Int, _ maxV: Double, scroll: CGFloat) -> NSPoint {
+            pointV(s, i, s.values[i], maxV, scroll: scroll)
+        }
+        func pointV(_ s: Series, _ i: Int, _ v0: Double, _ maxV: Double,
+                    scroll: CGFloat) -> NSPoint {
             let x = plot.minX + CGFloat(i) * dx - scroll
-            let v = min(max(0, s.values[i]), maxV)
+            let v = min(max(0, v0), maxV)
             let y = plot.maxY - CGFloat(v / maxV) * plot.height
             return NSPoint(x: x, y: y)
         }
@@ -372,18 +373,34 @@ final class GraphView: NSView {
             // the previous point's position into place (grows over the first
             // 60% of the interval, then rests until the next sample).
             var pts: [NSPoint] = []
-            // v0.7: decimate very long windows so drawing stays cheap. Real
-            // sample indices are kept, so x positions stay correct; the exact
-            // newest sample is always drawn last.
-            let step = n > Self.maxDrawPoints
-                ? Int(ceil(Double(n) / Double(Self.maxDrawPoints))) : 1
-            pts.reserveCapacity(min(n, Self.maxDrawPoints + 1))
-            if step == 1 {
+            // v0.7 decimate, v0.16k bucket-AVERAGE: on long timeframes the
+            // ring holds far more samples than the plot has pixels (6 h @
+            // 0.5 s = 43 200 points across ~460 px) and a raw polyline
+            // degenerates into a noise band. Averaging buckets down to ~2.5
+            // points per pixel keeps the line readable; the Settings ▸
+            // General checkbox turns it off (raw samples, old behavior).
+            // The exact newest sample is always the final point, so the
+            // head — and the trend extrapolation built on it — stay true.
+            let target = max(64, Int(plot.width * 2.5))
+            let avg = SettingsStore.shared.settings.graphAvgPoints && n > target
+            if !avg {
+                pts.reserveCapacity(n)
                 for i in 0..<n { pts.append(point(s, i, maxV, scroll: scroll)) }
             } else {
+                let step = Int(ceil(Double(n) / Double(target)))
+                pts.reserveCapacity(n / step + 2)
                 var i = 0
-                while i < n { pts.append(point(s, i, maxV, scroll: scroll)); i += step }
-                if (n - 1) % step != 0 { pts.append(point(s, n - 1, maxV, scroll: scroll)) }
+                var lastCenter = -1
+                while i < n {
+                    let j = min(n, i + step)
+                    var sum = 0.0
+                    for k in i..<j { sum += s.values[k] }
+                    let center = (i + j - 1) / 2
+                    pts.append(pointV(s, center, sum / Double(j - i), maxV, scroll: scroll))
+                    lastCenter = center
+                    i = j
+                }
+                if lastCenter != n - 1 { pts.append(point(s, n - 1, maxV, scroll: scroll)) }
             }
             if !full, pts.count >= 2 {
                 let e = Self.easeOutCubic(min(1.0, frac / 0.6))

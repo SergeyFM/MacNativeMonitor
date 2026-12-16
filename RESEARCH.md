@@ -193,6 +193,17 @@ findings that settled the design:
   width completes the field to its format's worst-case string width;
   values beyond the worst case expand the field instead. Verified: 12/12
   ticks at one pixel width (466 px) while every value churned.
+- **Noise bands on long timeframes (v0.16k)**: a filled 6 h ring holds
+  43 200 samples across ~460 px of plot — 94 points per pixel, and the
+  polyline degenerates into a band whose every pixel jumps ±13 units
+  (measured mean |Δ| 13.3). Bucket-averaging to ~2.5 points per pixel
+  (step = ceil(n/target), bucket mean at the bucket centre, exact newest
+  sample always appended last so the head and the trend extrapolation stay
+  true) drops that to 2.47 pts/px and mean |Δ| 2.4 — the shape survives,
+  the noise dies. Below ~15 min the ring is thinner than the target and
+  every sample is drawn raw. Settings ▸ General checkbox (schema 9) turns
+  it off; the toolbar control is `[-] <the real dropdown> [+]` in a
+  fixed-width slot so the presets step and jump without resizing.
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

@@ -11,6 +11,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private var intervalField: NSTextField!
     /// v0.4: graph timeframe dropdown — one value, every graph reads it.
     private var timeframeControl: NSPopUpButton!
+    /// v0.16k: bucket-averaging toggle for long timeframes.
+    private var graphAvgCheck: NSButton!
     /// v0.16: status-bar rolling-average window dropdown.
     private var smoothControl: NSPopUpButton!
     private var widgetChecks: [String: NSButton] = [:]
@@ -130,6 +132,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         smoothRow.addArrangedSubview(smoothControl)
         smoothRow.addArrangedSubview(hintLabel("rolling average for menu-bar values"))
         content.addArrangedSubview(smoothRow)
+
+        // v0.16k: bucket-average series points on long timeframes — without
+        // it a 3 h / 6 h window draws every raw sample and degenerates into
+        // a noise band. On by default; applies at once like the dropdowns.
+        let avgRow = NSStackView()
+        avgRow.orientation = .horizontal
+        avgRow.spacing = 8
+        let avgLabel = fieldLabel("Long-timeframe points:")
+        avgLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        graphAvgCheck = NSButton(checkboxWithTitle: "Average points",
+                                 target: self, action: #selector(graphAvgChanged(_:)))
+        avgRow.addArrangedSubview(avgLabel)
+        avgRow.addArrangedSubview(graphAvgCheck)
+        avgRow.addArrangedSubview(hintLabel("bucket-average so 3 h / 6 h lines stay readable"))
+        content.addArrangedSubview(avgRow)
 
         // --- Widgets ---
         // Each widget gets two checkboxes (v0.3): visible in the main window,
@@ -402,6 +419,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             })?.offset ?? 1
         }
         smoothControl.selectItem(at: smIdx)
+        graphAvgCheck.state = s.graphAvgPoints ? .on : .off
         for (id, check) in widgetChecks {
             check.state = s.widgets.first(where: { $0.id == id })?.visible ?? false ? .on : .off
         }
@@ -751,6 +769,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if opt.seconds != store.settings.statusSmoothSeconds {
             store.apply({ $0.statusSmoothSeconds = opt.seconds })
             flash(status: "Status smoothing \(opt.label)")
+        }
+    }
+
+    /// v0.16k: the averaging checkbox applies at once (every graph reads it
+    /// on the next draw); Save persists.
+    @objc private func graphAvgChanged(_ sender: NSButton) {
+        let on = sender.state == .on
+        if on != store.settings.graphAvgPoints {
+            store.apply({ $0.graphAvgPoints = on })
+            flash(status: on ? "Point averaging on" : "Point averaging off")
         }
     }
 

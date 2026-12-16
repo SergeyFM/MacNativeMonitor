@@ -136,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
             item.toolTip = "Graph timeframe — − / + step through the presets"
             let stepper = TimeframeStepperView()
             stepper.onStep = { [weak self] dir in self?.stepTimeframe(dir) }
+            stepper.onPick = { [weak self] secs in self?.setTimeframe(secs) }
             stepper.refresh()
             timeframeStepper = stepper
             item.view = stepper
@@ -220,8 +221,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
             ?? opts.indices.min(by: { abs(opts[$0].seconds - cur) < abs(opts[$1].seconds - cur) })
             ?? 0
         let next = min(opts.count - 1, max(0, idx + dir))
-        guard next != idx, opts[next].seconds != cur else { return }
-        SettingsStore.shared.update({ $0.graphWindowSeconds = opts[next].seconds })
+        guard next != idx else { return }
+        setTimeframe(opts[next].seconds)
+    }
+
+    /// v0.16k: single writer for the timeframe value — the toolbar stepper,
+    /// the toolbar dropdown and the Settings dropdown all funnel through
+    /// here, so every surface persists and notifies identically.
+    func setTimeframe(_ value: Double) {
+        guard value != SettingsStore.shared.settings.graphWindowSeconds else { return }
+        SettingsStore.shared.update({ $0.graphWindowSeconds = value })
     }
 
     // MARK: status item

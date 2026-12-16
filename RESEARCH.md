@@ -260,6 +260,18 @@ findings that settled the design:
   currently shown, consecutive corrections chain instead of stacking snaps.
   A bold white-halo dot at the true sample (Settings → "Last-value dots")
   shows where the value really landed while the curve catches up.
+- **No jumps at full scroll (v0.16s)**: three causes, three fixes. (1) The
+  90 % accept gate used the measured-period EMA, which self-locked: accepted
+  1 s intervals pushed it to its clamp, the gate then rejected every 0.5 s
+  call, and the phase stalled at its clamp for half of every second — now the
+  gate uses the CONFIGURED rate. (2) The EMA leaned 30 % on the measurement
+  and lagged behind rate changes (0.5 s → 1 s under load), clamping the phase
+  early in every interval — now 60 % lean, so it tracks within a tick or two.
+  (3) Even with a perfect rate, a jittery tick makes the raw scroll target
+  stall then hop; the DISPLAYED scroll is now a first-order low-pass
+  (τ ≈ 0.12 s) of the target, turning both into deceleration/acceleration.
+  Frame-pair correlation after: every pair translates leftward (+1…+8 px),
+  none rightward, none static.
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

@@ -134,6 +134,12 @@ final class GraphView: NSView {
     private let secondsPerSample: () -> Double
     /// When the most recent setSeries() arrived — the animation clock (v0.4).
     private var lastTick = Date()
+    /// v0.16s: the DISPLAYED scroll offset, a first-order low-pass of the
+    /// target (phase × dx). A jittery tick rate makes the raw target stall
+    /// (phase clamps) then hop (index shift with phase < 1); filtering turns
+    /// both into deceleration/acceleration, so the body never jumps.
+    private var scrollShown: CGFloat? = nil
+    private var lastDraw = Date()
     /// v0.16p: measured tick period (EMA) — the phase between ticks advances
     /// at the REAL sampler rate, not the configured one, so late/early ticks
     /// keep the scroll continuous instead of snapping back.
@@ -238,21 +244,34 @@ final class GraphView: NSView {
         }
         let configured = max(0.05, secondsPerSample())
         let period = max(0.05, tickPeriod > 0 ? tickPeriod : configured)
-        if elapsed >= period * 0.9 {
+        // v0.16s: the gate uses the CONFIGURED rate, never the EMA. With the
+        // EMA in the gate it self-locked: accepted intervals of 1.0 s pushed
+        // the EMA to its clamp, the gate then rejected every 0.5 s call, and
+        // the phase stalled at its clamp half of every second — the leftward
+        // jumps at full scroll. The EMA now only feeds the phase denominator.
+        if elapsed >= configured * 0.9 {
             // v0.16p: seed/refresh the measured period, but never trust a
             // first interval that spans a long gap (startup, hidden view) —
             // seeding the EMA with 60 s once froze the phase forever.
+            // v0.16s: the gate uses the CONFIGURED rate, never the EMA, and
+            // the EMA leans HARD (60 %) on the measured interval so the
+            // phase denominator tracks the real tick rate within a tick or
+            // two. With the old 30 % lean plus a 1.6×-configured clamp the
+            // EMA lagged behind a rate change (0.5 s → 1 s under load), the
+            // phase clamped at 1.05 early in every interval and the body
+            // stalled before each hop — the leftward jumps at full scroll.
             if tickPeriod > 0 {
-                tickPeriod = tickPeriod * 0.8 + elapsed * 0.2
+                tickPeriod = tickPeriod * 0.4 + elapsed * 0.6
             } else if elapsed < configured * 3 {
                 tickPeriod = elapsed
             } else {
                 tickPeriod = configured
             }
+            tickPeriod = min(max(tickPeriod, configured * 0.5), configured * 4)
             lastTick = now
             if TraceEnv.on {
                 FileHandle.standardError.write(
-                    "setSeries view=\(ObjectIdentifier(self).hashValue % 1000) n=\(series.count) period=\(String(format: "%.3f", tickPeriod))\n".data(using: .utf8)!)
+                    "setSeries view=\(ObjectIdentifier(self).hashValue % 1000) n=\(series.count) period=\(String(format: "%.3f", tickPeriod)) elapsed=\(String(format: "%.3f", elapsed))\n".data(using: .utf8)!)
             }
         }
         needsDisplay = true
@@ -455,6 +474,17 @@ final class GraphView: NSView {
                 "trace view=\(ObjectIdentifier(self).hashValue % 1000) n=\(series.count) tickPeriod=\(String(format: "%.3f", tickPeriod)) elapsed=\(String(format: "%.3f", elapsed)) phase=\(String(format: "%.3f", phase))\(extra)\n".data(using: .utf8)!)
         }
 
+        // v0.16s: low-pass the scroll toward its target (τ ≈ 0.12 s).
+        let scrollTarget: CGFloat =
+            (series.first.map { $0.values.count >= cap } ?? false)
+            ? CGFloat(phase) * dx : 0
+        let nowD = Date()
+        let dtD = min(0.5, max(0.0, nowD.timeIntervalSince(lastDraw)))
+        lastDraw = nowD
+        if scrollShown == nil { scrollShown = scrollTarget }
+        let lf = CGFloat(1.0 - exp(-Double(dtD) / 0.12))
+        scrollShown = scrollShown! + (scrollTarget - scrollShown!) * lf
+
         func point(_ s: Series, _ i: Int, _ maxV: Double, scroll: CGFloat) -> NSPoint {
             pointV(s, i, s.values[i], maxV, scroll: scroll)
         }
@@ -477,7 +507,7 @@ final class GraphView: NSView {
             let n = s.values.count
             let full = n >= cap
             // v0.16q: the scroll IS the phase once the buffer is full.
-            let scroll = full ? CGFloat(phase) * dx : 0
+            let scroll = scrollShown ?? (full ? CGFloat(phase) * dx : 0)
 
             // v0.16r: the head value on screen. k = 1 once the ease finished
             // (≈1.5 ticks, so the correction visibly lingers), meaning a
@@ -635,7 +665,7 @@ final class GraphView: NSView {
                 guard n > 0 else { continue }
                 let maxV = maxVs[si]
                 let full = n >= cap
-                let scroll = full ? CGFloat(phase) * dx : 0
+                let scroll = scrollShown ?? (full ? CGFloat(phase) * dx : 0)
                 // Nearest sample index at the hovered x (inverse of point()).
                 let idx = min(n - 1, max(0, Int(((hx - plot.minX + scroll) / dx).rounded())))
                 let v = s.values[idx]

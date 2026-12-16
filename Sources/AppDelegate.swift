@@ -296,9 +296,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         s.count >= w ? s : s + String(repeating: " ", count: w - s.count)
     }
 
+    /// v0.16: light rolling average for the status line. Each metric keeps a
+    /// ring of the last N samples (N = smoothing window / refresh interval)
+    /// and the title renders the ring MEAN, so single-sample spikes stop
+    /// flickering the menu bar. Window 0 (Off) = ring of one = raw values.
+    /// Changing the window (or the refresh interval) trims/grows the rings on
+    /// the next push, so the setting takes effect immediately.
+    private struct StatusSmoother {
+        private var rings: [String: [Double]] = [:]
+        private var capacity = 1
+        mutating func value(_ key: String, _ sample: Double, capacity cap: Int) -> Double {
+            if cap != capacity {
+                capacity = cap
+                for (k, ring) in rings where ring.count > cap {
+                    rings[k] = Array(ring.suffix(cap))
+                }
+            }
+            var ring = rings[key] ?? []
+            ring.append(sample)
+            if ring.count > capacity { ring.removeFirst(ring.count - capacity) }
+            rings[key] = ring
+            return ring.reduce(0, +) / Double(ring.count)
+        }
+    }
+    private var statusSmoother = StatusSmoother()
+
     private func updateStatusTitle(_ s: Sample) {
         guard let button = statusItem?.button else { return }
-        let widgets = SettingsStore.shared.settings.widgets
+        let settings = SettingsStore.shared.settings
+        let widgets = settings.widgets
         // v0.6: parts are built in the USER's widget order (the same order the
         // main window uses) — dragging a row in Settings reorders the status
         // line too. Ids without an indicator here (System, Processes) or
@@ -308,38 +334,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         // drift away from its number, so ownership is never ambiguous. CPU
         // moved from ⚡ to 💻 (the bolt reads as "power", which is its own
         // widget now); Power gained the ⚡ icon it never had.
+        // v0.16: rate parts follow the "[icon] R/W" pattern (network, memory
+        // bandwidth) and Disks leads with the boot volume's free space; every
+        // value passes through the rolling-average smoother above.
+        let iv = max(0.2, settings.refreshInterval)
+        let cap = settings.statusSmoothSeconds <= 0
+            ? 1 : max(1, Int((settings.statusSmoothSeconds / iv).rounded()))
         func part(for id: String) -> String? {
             switch id {
             case "cpu":
                 guard let c = s.cpu else { return nil }
-                return "💻" + lpad(String(format: "%d%%", Int(c.totalPct.rounded())), 4)
+                let v = statusSmoother.value("cpu", c.totalPct, capacity: cap)
+                return "💻" + lpad(String(format: "%d%%", Int(v.rounded())), 4)
             case "memory":
                 guard let m = s.mem else { return nil }
-                return "▦" + lpad(String(format: "%.0fG", Double(m.usedBytes) / 1e9), 4)
+                let v = statusSmoother.value("mem", Double(m.usedBytes), capacity: cap)
+                return "▦" + lpad(String(format: "%.0fG", v / 1e9), 4)
             case "gpu":
                 guard let g = s.gpu else { return nil }
                 if let u = g.utilPct {
-                    return "🎮" + lpad(String(format: "%d%%", Int(u.rounded())), 4)
+                    let v = statusSmoother.value("gpu", u, capacity: cap)
+                    return "🎮" + lpad(String(format: "%d%%", Int(v.rounded())), 4)
                 }
-                return "🎮" + lpad(String(format: "%.0fG", Double(g.inUseBytes) / 1e9), 4)
+                let v = statusSmoother.value("gpu.mem", Double(g.inUseBytes), capacity: cap)
+                return "🎮" + lpad(String(format: "%.0fG", v / 1e9), 4)
             case "temps":
-                guard let t = s.temp, let v = t.cpuMax ?? t.gpuMax else { return nil }
+                guard let t = s.temp, let v0 = t.cpuMax ?? t.gpuMax else { return nil }
+                let v = statusSmoother.value("temp", v0, capacity: cap)
                 return "🌡" + lpad(String(format: "%d°", Int(v.rounded())), 4)
             case "power":
-                guard let p = s.power, let w = p.chipWatts else { return nil }
+                guard let p = s.power, let w0 = p.chipWatts else { return nil }
+                let w = statusSmoother.value("power", w0, capacity: cap)
                 return "⚡" + lpad(String(format: "%.0fW", w), 4)
             case "bandwidth":
                 guard let b = s.bw else { return nil }
-                return "⇅" + lpad(String(format: "%.1fG", b.readGBs + b.writeGBs), 6)
+                // v0.16: read AND write as a pair, like the card — the old
+                // sum hid the direction (write stays ~0 on most workloads).
+                let r = statusSmoother.value("bw.r", b.readGBs * 1e9, capacity: cap)
+                let w = statusSmoother.value("bw.w", b.writeGBs * 1e9, capacity: cap)
+                return "⇅" + lpad(Fmt.compact(r), 5) + "/" + lpad(Fmt.compact(w), 5)
             case "network":
                 guard let n = s.net else { return nil }
-                return "↓" + lpad(Fmt.compact(n.rxBytesPerSec), 5) + " ↑" + lpad(Fmt.compact(n.txBytesPerSec), 5)
+                // v0.16: globe icon + a simple "R/W" pair (was bare ↓/↑ arrows).
+                let r = statusSmoother.value("net.r", n.rxBytesPerSec, capacity: cap)
+                let t = statusSmoother.value("net.t", n.txBytesPerSec, capacity: cap)
+                return "🌐" + lpad(Fmt.compact(r), 5) + "/" + lpad(Fmt.compact(t), 5)
             case "fans":
                 guard let f = s.fans, !f.isEmpty else { return nil }
-                return "🌀" + f.map { lpad(String(format: "%.0f", $0.currentRPM), 4) }.joined(separator: " ")
+                let rpms = f.enumerated().map { i, fan in
+                    let v = statusSmoother.value("fan.\(i)", Double(fan.currentRPM), capacity: cap)
+                    return lpad(String(format: "%.0f", v), 4)
+                }
+                return "🌀" + rpms.joined(separator: " ")
             case "disks":
                 guard let d = s.disk, let r = d.readRate, let w = d.writeRate else { return nil }
-                return "💾" + lpad(Fmt.compact(r), 5) + "↓" + lpad(Fmt.compact(w), 5) + "↑"
+                // v0.16: "[icon] <free space> <R>/<W>" — free space of the
+                // largest (boot) volume first, then the I/O rates.
+                let free = d.volumes.max(by: { $0.total < $1.total }).map { Double($0.available) } ?? 0
+                let fv = statusSmoother.value("disk.free", free, capacity: cap)
+                let rv = statusSmoother.value("disk.r", r, capacity: cap)
+                let wv = statusSmoother.value("disk.w", w, capacity: cap)
+                return "💾" + lpad(Fmt.compact(fv), 6) + " "
+                    + lpad(Fmt.compact(rv), 5) + "/" + lpad(Fmt.compact(wv), 5)
             default:
                 return nil
             }

@@ -25,7 +25,7 @@ flows — sampled every second, drawn as live graphs, and exportable as a single
 settings file. Everything works without sudo because every metric comes from a
 sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 
-## Features (v0.15)
+## Features (v0.16)
 
 | Section | Data | Source API (sudoless) |
 |---|---|---|
@@ -153,7 +153,11 @@ Headless verification (prints one JSON sample, exit 0 = OK):
 
 The app has no icon-less daemon: it runs as a regular windowed app plus a
 menu-bar status item — a left click on the item opens or re-focuses the
-window, a right click shows a small Settings… / About / Quit menu.
+window, a right click shows a small Settings… / About / Quit menu. Every
+indicator enabled under Settings ▸ Widgets contributes one fixed-width
+icon+value part to that item; rate parts read as `R/W` pairs (v0.16) and a
+rolling-average window (Settings ▸ General ▸ Status smoothing) smooths every
+value so single-sample spikes stop flickering the menu bar.
 Configuration lives in
 `~/Library/Application Support/MacNativeMonitor/settings.json` and can be
 exported/imported as a single JSON file (Settings ▸ Export…/Import…). The file
@@ -213,6 +217,7 @@ model can be shipped to another.
 - [x] v0.13 — labeled per-volume disk rows, chart captions, GPU frequency-% series, adaptive graph heights (fill-the-window with caps + scroll fallback), GiB RAM, two-column stretch fix
 - [x] v0.14 — GPU MHz-only graph (axis pinned to the DVFS max, % in the value row), compact unified toolbar + version in the window title, self-contained README.html, single clean release archive (app, README.html, RELEASENOTES.md, settings-example.json, SOURCE.md)
 - [x] v0.15 — Memory Errors & System Errors widgets (memory_errors.db ledger + ECC surfaces probed; incremental unified-log scan with overlap-weighted 60 s window + error-list window: source & timeframe filters, hover-tipped columns, expandable rows, per-row web search), `host_statistics64` count fix, built-in defaults mirror the maintainer's live settings
+- [x] v0.16 — status line: Disks indicator = boot-volume free space + read/write rates, Network = globe icon with a simple `R/W` pair, Memory Bandwidth = read/write pair instead of a summed total; rolling-average smoothing for every menu-bar value with a Settings ▸ General window popup (schema 7)
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

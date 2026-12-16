@@ -11,6 +11,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private var intervalField: NSTextField!
     /// v0.4: graph timeframe dropdown — one value, every graph reads it.
     private var timeframeControl: NSPopUpButton!
+    /// v0.16: status-bar rolling-average window dropdown.
+    private var smoothControl: NSPopUpButton!
     private var widgetChecks: [String: NSButton] = [:]
     /// v0.3: per-widget "show in menu-bar status line" checkbox.
     private var menuBarChecks: [String: NSButton] = [:]
@@ -107,6 +109,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         timeframeRow.addArrangedSubview(timeframeControl)
         timeframeRow.addArrangedSubview(hintLabel("applies to every graph"))
         content.addArrangedSubview(timeframeRow)
+
+        // v0.16: status-bar rolling-average window — smooths the menu-bar
+        // values; Off shows raw samples.
+        let smoothRow = NSStackView()
+        smoothRow.orientation = .horizontal
+        smoothRow.spacing = 8
+        let smLabel = fieldLabel("Status smoothing (s):")
+        smLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        smoothControl = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 140, height: 24), pullsDown: false)
+        for opt in MonitorSettings.smoothOptions {
+            smoothControl.addItem(withTitle: opt.label)
+        }
+        smoothControl.target = self
+        smoothControl.action = #selector(smoothChanged(_:))
+        smoothRow.addArrangedSubview(smLabel)
+        smoothRow.addArrangedSubview(smoothControl)
+        smoothRow.addArrangedSubview(hintLabel("rolling average for menu-bar values"))
+        content.addArrangedSubview(smoothRow)
 
         // --- Widgets ---
         // Each widget gets two checkboxes (v0.3): visible in the main window,
@@ -359,6 +379,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             })?.offset ?? 1
         }
         timeframeControl.selectItem(at: tfIdx)
+        // Smoothing dropdown: exact match when possible, closest otherwise.
+        let smIdx: Int
+        if let exact = MonitorSettings.smoothOptions.firstIndex(where: { $0.seconds == s.statusSmoothSeconds }) {
+            smIdx = exact
+        } else {
+            smIdx = MonitorSettings.smoothOptions.enumerated().min(by: {
+                abs($0.element.seconds - s.statusSmoothSeconds) < abs($1.element.seconds - s.statusSmoothSeconds)
+            })?.offset ?? 1
+        }
+        smoothControl.selectItem(at: smIdx)
         for (id, check) in widgetChecks {
             check.state = s.widgets.first(where: { $0.id == id })?.visible ?? false ? .on : .off
         }
@@ -432,6 +462,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let tfIdx = max(0, min(timeframeControl.indexOfSelectedItem,
                                MonitorSettings.timeframeOptions.count - 1))
         s.graphWindowSeconds = MonitorSettings.timeframeOptions[tfIdx].seconds
+        let smIdx = max(0, min(smoothControl.indexOfSelectedItem,
+                               MonitorSettings.smoothOptions.count - 1))
+        s.statusSmoothSeconds = MonitorSettings.smoothOptions[smIdx].seconds
         // v0.5: widgets without a "Status bar" checkbox (System, Processes)
         // keep their existing menuBar flag instead of silently clearing it.
         let prevMenuBar = Dictionary(uniqueKeysWithValues: s.widgets.map { ($0.id, $0.menuBar) })
@@ -693,6 +726,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             // v0.5: immediate effect (every graph reads it live); Save persists.
             store.apply({ $0.graphWindowSeconds = opt.seconds })
             flash(status: "Timeframe \(opt.label)")
+        }
+    }
+
+    /// v0.16: the smoothing dropdown applies at once (the status line reads
+    /// the setting on every sample); Save persists.
+    @objc private func smoothChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard idx >= 0, idx < MonitorSettings.smoothOptions.count else { return }
+        let opt = MonitorSettings.smoothOptions[idx]
+        if opt.seconds != store.settings.statusSmoothSeconds {
+            store.apply({ $0.statusSmoothSeconds = opt.seconds })
+            flash(status: "Status smoothing \(opt.label)")
         }
     }
 

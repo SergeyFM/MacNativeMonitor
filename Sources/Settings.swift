@@ -210,7 +210,7 @@ enum WidgetCatalog {
 struct MonitorSettings: Codable, Equatable {
     /// v0.10 (5): per-widget `desc` field — read tolerantly, so files from
     /// older versions load unchanged and gain catalog-default descriptions.
-    static let currentSchemaVersion = 6   // v0.12: freqP/E/M/GPUTableProperty sensor keys
+    static let currentSchemaVersion = 7   // v0.16: statusSmoothSeconds (status-line rolling average)
 
     var schemaVersion = MonitorSettings.currentSchemaVersion
     /// v0.15 (user rule): the built-in defaults mirror the maintainer's live
@@ -221,6 +221,10 @@ struct MonitorSettings: Codable, Equatable {
     /// v0.4: time window (seconds) every graph displays. The dropdown in
     /// Settings → General writes this; all charts read it live.
     var graphWindowSeconds: Double = 60
+    /// v0.16: rolling-average window (seconds) applied to the values of the
+    /// menu-bar status line, so single-sample spikes stop flickering the
+    /// readout. 0 = Off (raw values). The Settings → General popup writes it.
+    var statusSmoothSeconds: Double = 5
     var sensors = SensorConfig()
     var widgets = WidgetCatalog.defaultWidgets()
     /// v0.3: main window content size, persisted across launches.
@@ -242,6 +246,7 @@ struct MonitorSettings: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion, appearance, refreshInterval, graphWindowSeconds
+        case statusSmoothSeconds
         case sensors, widgets
         case windowWidth, windowHeight
     }
@@ -256,6 +261,13 @@ struct MonitorSettings: Codable, Equatable {
     static let minGraphWindow = 15.0
     static let maxGraphWindow = 21600.0   // v0.7: history always keeps up to 6 h
 
+    /// v0.16: selectable status-bar smoothing windows (label, seconds).
+    /// 0 = Off; persisted as `statusSmoothSeconds`, unknown values snap to
+    /// the nearest option on decode/sanitize.
+    static let smoothOptions: [(label: String, seconds: Double)] = [
+        ("Off", 0), ("2 seconds", 2), ("5 seconds", 5), ("10 seconds", 10), ("30 seconds", 30),
+    ]
+
     // Tolerant decode so v0.2 files (no window size, no menuBar flags) load.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -263,6 +275,7 @@ struct MonitorSettings: Codable, Equatable {
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? "light"
         refreshInterval = try c.decodeIfPresent(Double.self, forKey: .refreshInterval) ?? 0.5
         graphWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .graphWindowSeconds) ?? 60
+        statusSmoothSeconds = try c.decodeIfPresent(Double.self, forKey: .statusSmoothSeconds) ?? 5
         sensors = try c.decodeIfPresent(SensorConfig.self, forKey: .sensors) ?? SensorConfig()
         widgets = try c.decodeIfPresent([WidgetConfig].self, forKey: .widgets) ?? WidgetCatalog.defaultWidgets()
         windowWidth = try c.decodeIfPresent(Double.self, forKey: .windowWidth) ?? 1144
@@ -288,6 +301,11 @@ struct MonitorSettings: Codable, Equatable {
         if !["system", "dark", "light"].contains(appearance) { appearance = "system" }
         refreshInterval = min(max(refreshInterval, 0.2), 30.0)
         graphWindowSeconds = min(max(graphWindowSeconds, MonitorSettings.minGraphWindow), MonitorSettings.maxGraphWindow)
+        if !MonitorSettings.smoothOptions.contains(where: { $0.seconds == statusSmoothSeconds }) {
+            statusSmoothSeconds = MonitorSettings.smoothOptions.min(by: {
+                abs($0.seconds - statusSmoothSeconds) < abs($1.seconds - statusSmoothSeconds)
+            })?.seconds ?? 5
+        }
         windowWidth = min(max(windowWidth, MonitorSettings.minWindowWidth), MonitorSettings.maxWindowWidth)
         windowHeight = min(max(windowHeight, MonitorSettings.minWindowHeight), MonitorSettings.maxWindowHeight)
         reconcileWidgets()

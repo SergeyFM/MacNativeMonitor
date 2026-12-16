@@ -144,8 +144,15 @@ final class GraphView: NSView {
     static let plotLeftMargin: CGFloat = 36
     /// v0.16j: the plot stops well before the card border — the newest value
     /// (and the "now" head) used to end 6 pt from the edge and read as
-    /// touching it. v0.16m: this gap IS the padding setting.
-    static var plotRightMargin: CGFloat { padding }
+    /// touching it. This is the GRAPH BOX border: v0.16o the clearance
+    /// setting pulls only the "now" head in from it, the box never moves.
+    static let plotRightMargin: CGFloat = 24
+    /// v0.16o: how far the "now" head (tip, now line, newest sample, time
+    /// ticks) stops short of the graph box's right border — creating the
+    /// space between the last value and the box.
+    static var headGap: CGFloat {
+        CGFloat(max(0, min(64, SettingsStore.shared.settings.graphPadding)))
+    }
 
     /// The plotting area (excludes the y-axis label gutter and x-axis strip).
     private var plotRect: NSRect {
@@ -240,8 +247,9 @@ final class GraphView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         let plot = plotRect
         guard plot.width > 20 else { return }
+        let headW = max(4, plot.width - Self.headGap)
         if p.x >= plot.minX && p.x <= plot.maxX {
-            let f = (p.x - plot.minX) / plot.width
+            let f = (p.x - plot.minX) / headW
             if let cur = GraphHoverCoordinator.shared.fraction, abs(cur - f) > 0.0005 {
                 GraphHoverCoordinator.shared.set(self, f)
             } else if GraphHoverCoordinator.shared.fraction == nil {
@@ -287,6 +295,12 @@ final class GraphView: NSView {
         NSColor(calibratedWhite: 0.5, alpha: 0.06).setFill()
         plot.fill()
 
+        // v0.16o: the data/now head stops `headGap` short of the box border;
+        // the box (background, axes, y labels) keeps its full width — only
+        // the "now" point pulls back, making the space.
+        let head = NSRect(x: plot.minX, y: plot.minY,
+                          width: max(4, plot.width - Self.headGap), height: plot.height)
+
         let sps = max(0.05, secondsPerSample())
         let cap = windowSamples
         let windowSeconds = Double(max(1, cap - 1)) * sps
@@ -322,7 +336,7 @@ final class GraphView: NSView {
         let xTickCount = plot.width >= 320 ? 5 : 3
         for t in 0..<xTickCount {
             let frac = Double(t) / Double(max(1, xTickCount - 1))   // 0 left … 1 right
-            let x = (plot.minX + CGFloat(frac) * plot.width).rounded() + 0.5
+            let x = (head.minX + CGFloat(frac) * head.width).rounded() + 0.5
             gridColor.setStroke()
             let vLine = NSBezierPath()
             vLine.lineWidth = 1
@@ -334,7 +348,7 @@ final class GraphView: NSView {
             // Keep edge labels inside the view: first left-aligned, last right-aligned.
             var tx = x - size.width / 2
             if t == 0 { tx = plot.minX }
-            if t == xTickCount - 1 { tx = plot.maxX - size.width }
+            if t == xTickCount - 1 { tx = head.maxX - size.width }
             drawText(label, at: NSPoint(x: tx, y: plot.maxY + 3), font: tickFont, color: tickColor)
         }
 
@@ -349,7 +363,7 @@ final class GraphView: NSView {
 
         // --- series ---
         guard !series.isEmpty else { return }
-        let dx = plot.width / CGFloat(max(1, cap - 1))   // FIXED step: left-anchored
+        let dx = head.width / CGFloat(max(1, cap - 1))   // FIXED step: left-anchored
 
         // v0.4 smooth scrolling: `frac` is the fraction of the current sample
         // interval elapsed since the last tick. Once the buffer is full, the
@@ -447,8 +461,8 @@ final class GraphView: NSView {
             let tipX: CGFloat
             let tipV: Double
             if smooth {
-                tipX = full ? plot.maxX
-                            : min(plot.maxX, pts[pts.count - 1].x + dx * CGFloat(frac))
+                tipX = full ? head.maxX
+                            : min(head.maxX, pts[pts.count - 1].x + dx * CGFloat(frac))
                 tipV = min(max(0, lastV + slopeV * Double(full ? fracRaw : frac)), maxV)
             } else {
                 tipX = pts[pts.count - 1].x   // head rests on the last sample
@@ -496,7 +510,8 @@ final class GraphView: NSView {
         // guide on ALL of them at the same moment. Drawn last so it sits
         // above the lines.
         if let hf = GraphHoverCoordinator.shared.fraction {
-            let hx = plot.minX + hf * plot.width
+            let headW = max(4, plot.width - Self.headGap)
+            let hx = plot.minX + hf * headW
             let guideX = hx.rounded() + 0.5
             NSColor.secondaryLabelColor.withAlphaComponent(0.5).setStroke()
             let guide = NSBezierPath()
@@ -551,26 +566,22 @@ final class GraphView: NSView {
         }
     }
 
-    /// v0.16n: x-axis coordinates as the user's LOCAL wall-clock time —
-    /// "…:…:ss" for windows up to 5 min (seconds matter there), "…:…mm"
-    /// beyond; the right edge stays "now". Relative offsets ("45s", "3h")
-    /// hid where on the clock an event actually happened.
-    static func timeLabel(_ seconds: Double, now: Date = Date()) -> String {
+    /// Relative time label for the x axis: "now", "45s", "2m", "1.5m", "3h"
+    /// (v0.16o: back from local wall-clock time — relative offsets read
+    /// better against the scrolling window).
+    static func timeLabel(_ seconds: Double) -> String {
         if seconds < 0.5 { return "now" }
-        let d = now.addingTimeInterval(-seconds)
-        if seconds <= 300 { return wallMedium.string(from: d) }
-        return wallShort.string(from: d)
+        if seconds < 60 { return String(format: "%.0fs", seconds) }
+        let minutes = seconds / 60
+        if minutes < 60 {
+            return minutes == minutes.rounded()
+                ? String(format: "%.0fm", minutes)
+                : String(format: "%.1fm", minutes)
+        }
+        let hours = seconds / 3600
+        return hours == hours.rounded() ? String(format: "%.0fh", hours)
+                                        : String(format: "%.1fh", hours)
     }
-    private static let wallMedium: DateFormatter = {
-        let f = DateFormatter()
-        f.timeStyle = .medium   // locale-aware, with seconds
-        return f
-    }()
-    private static let wallShort: DateFormatter = {
-        let f = DateFormatter()
-        f.timeStyle = .short    // locale-aware, no seconds
-        return f
-    }()
 }
 
 // Per-core CPU bar strip: one vertical bar per core, height = utilization.

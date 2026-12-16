@@ -246,9 +246,9 @@ struct MonitorSettings: Codable, Equatable {
     /// 6 h window stays a readable line instead of a noise band (off draws
     /// every raw sample). On by default; Settings → General checkbox.
     var graphAvgPoints = true
-    /// v0.16l/m: clearance (pt) between the last value of a graph and the
-    /// right plot edge / card border. 0…64, default 40 (v0.16n: 24 read as
-    /// "no effect"); Settings → General.
+    /// v0.16l/m/o: clearance (pt) between the "now" head of a graph and the
+    /// right border of its box (the box itself never moves). 0…64, default
+    /// 40; Settings → General.
     var graphPadding: Double = 40
     /// v0.16l: smooth graphs on/off — on interpolates between samples (the
     /// line keeps moving and extrapolates its newest segment); off renders

@@ -221,6 +221,12 @@ findings that settled the design:
   `minX + i·dx − scroll` is invariant across the shift: the curve only ever
   moves forward. X-axis ticks became local wall-clock times (DateFormatter,
   locale-aware; seconds for ≤5 min windows) instead of relative offsets.
+- **What padding really means (v0.16o)**: shrinking the box was the wrong
+  shape — the box border now stays where v0.16j put it and the setting
+  ("Now clearance (pt)") pulls only the head in: data x-mapping, the tip,
+  the "now" gridline/label and the time ticks all use a `head` rect of
+  `plot.width − gap`, so the space appears INSIDE the box, right of the
+  last value. Relative time labels came back with it ("45s", "2m", "now").
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

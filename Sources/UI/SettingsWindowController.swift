@@ -155,7 +155,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let padRow = NSStackView()
         padRow.orientation = .horizontal
         padRow.spacing = 8
-        let padLabel = fieldLabel("Graph padding (pt):")
+        let padLabel = fieldLabel("Now clearance (pt):")
         padLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
         graphPaddingField = NSTextField(string: "40")
         graphPaddingField.widthAnchor.constraint(equalToConstant: 70).isActive = true
@@ -163,7 +163,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         graphPaddingField.action = #selector(graphPaddingChanged)
         padRow.addArrangedSubview(padLabel)
         padRow.addArrangedSubview(graphPaddingField)
-        padRow.addArrangedSubview(hintLabel("0…64 pt gap before the card border"))
+        padRow.addArrangedSubview(hintLabel("0…64 pt the \"now\" head stops short of the box border"))
         content.addArrangedSubview(padRow)
 
         let smoothRow2 = NSStackView()

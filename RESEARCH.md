@@ -283,6 +283,16 @@ findings that settled the design:
   now impossible by construction, and the tip/bold dot ride the same
   absolute coordinate. Load-bump check: the step edge tracks 326 → 275 px
   leftward with no rightward excursion.
+- **Coordinate systems must agree (v0.16u)**: making the scroll absolute
+  (v0.16t) broke the points, which were still window-relative: every sample
+  sat at `minX + i·dx − scroll` while scroll had grown by overflow·dx, so the
+  whole curve compressed into the left ~40 % with a flat tail pinned to the
+  bottom and an empty grid to "now". Fix: lift the point indices onto the
+  absolute coordinate as well — `pointIndexOffset = samplePos − (cap−1)` when
+  full, 0 while filling — used by pointV, the bold dot's x and the hover
+  inverse mapping. With both sides absolute, the (samplePos …) terms cancel
+  for the head and the low-pass only adds its ~2 px lag, so the smoothness
+  from v0.16s/t survives: frame pairs translate +4…+6 px leftward.
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

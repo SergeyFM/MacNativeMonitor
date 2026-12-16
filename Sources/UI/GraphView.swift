@@ -147,6 +147,11 @@ final class GraphView: NSView {
     /// the absolute position the target only ever grows: scroll =
     /// (samplePos + phase − (cap−1))·dx, continuous across ticks.
     private var samplePos: Double = -1
+    /// v0.16t fix: window-relative indices (0…cap−1) have to be lifted onto
+    /// the same absolute coordinate the scroll uses, or the whole curve sits
+    /// `overflow · dx` left of the head (the "empty right half" bug). Set
+    /// once per draw: cap−1 ↔ samplePos when full, 0 while filling.
+    private var pointIndexOffset: Int = 0
     /// v0.16p: measured tick period (EMA) — the phase between ticks advances
     /// at the REAL sampler rate, not the configured one, so late/early ticks
     /// keep the scroll continuous instead of snapping back.
@@ -497,6 +502,8 @@ final class GraphView: NSView {
         let scrollTarget: CGFloat =
             (n0 >= cap && samplePos >= 0)
             ? CGFloat(samplePos + phase - Double(cap - 1)) * dx : 0
+        pointIndexOffset = (n0 >= cap && samplePos >= 0)
+            ? Int(samplePos) - (cap - 1) : 0
         let nowD = Date()
         let dtD = min(0.5, max(0.0, nowD.timeIntervalSince(lastDraw)))
         lastDraw = nowD
@@ -509,7 +516,7 @@ final class GraphView: NSView {
         }
         func pointV(_ s: Series, _ i: Int, _ v0: Double, _ maxV: Double,
                     scroll: CGFloat) -> NSPoint {
-            let x = plot.minX + CGFloat(i) * dx - scroll
+            let x = plot.minX + CGFloat(i + pointIndexOffset) * dx - scroll
             let v = min(max(0, v0), maxV)
             let y = plot.maxY - CGFloat(v / maxV) * plot.height
             return NSPoint(x: x, y: y)
@@ -686,9 +693,10 @@ final class GraphView: NSView {
                 let full = n >= cap
                 let scroll = scrollShown ?? (full ? CGFloat(phase) * dx : 0)
                 // Nearest sample index at the hovered x (inverse of point()).
-                let idx = min(n - 1, max(0, Int(((hx - plot.minX + scroll) / dx).rounded())))
+                let raw = (hx - plot.minX + scroll) / dx - Double(pointIndexOffset)
+                let idx = min(n - 1, max(0, Int(raw.rounded())))
                 let v = s.values[idx]
-                let px = plot.minX + CGFloat(idx) * dx - scroll
+                let px = plot.minX + CGFloat(idx + pointIndexOffset) * dx - scroll
                 let py = plot.maxY - CGFloat(min(max(0, v), maxV) / maxV) * plot.height
                 s.color.setFill()
                 NSBezierPath(ovalIn: NSRect(x: px - 2.5, y: py - 2.5, width: 5, height: 5)).fill()

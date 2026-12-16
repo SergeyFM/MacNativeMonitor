@@ -227,6 +227,17 @@ findings that settled the design:
   the "now" gridline/label and the time ticks all use a `head` rect of
   `plot.width − gap`, so the space appears INSIDE the box, right of the
   last value. Relative time labels came back with it ("45s", "2m", "now").
+- **Smooth scroll, second attempt (v0.16p)**: v0.16n re-anchored the clock to
+  `now − overshoot`, which stayed continuous across one late tick but snapped
+  back on the next on-time tick; the first fix attempt seeded the measured
+  period EMA with the first interval — 3.8 s of startup silence — and froze
+  the phase forever (trace: `tickPeriod=0.000 elapsed=3.832 frac=1.000`
+  constant). Now the period is an EMA of accepted ticks, seeded from the
+  configured rate when the first interval spans a long gap, and a tick is
+  accepted only at ≥ 90 % of it: late ticks land at phase ≈ 1 (continuous),
+  early ticks leave the clock alone (phase keeps running). Trace at steady
+  state: `tickPeriod=0.500 elapsed=0.174 frac=0.347` — the 30 fps ramp is
+  real. `MNM_TRACE=1` prints it.
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

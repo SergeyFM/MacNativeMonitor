@@ -7,6 +7,12 @@ import AppKit
 // and unregister when they leave, so a hidden or closed window costs
 // nothing. The timer only runs while at least one registered view is in a
 // visible window.
+// Temporary trace switch (MNM_TRACE=1) for the smoothness investigation.
+enum TraceEnv {
+    static let on = ProcessInfo.processInfo.environment["MNM_TRACE"] != nil
+    static var last = Date()
+}
+
 final class GraphTicker {
     static let shared = GraphTicker()
     private let table = NSHashTable<GraphView>.weakObjects()
@@ -128,6 +134,10 @@ final class GraphView: NSView {
     private let secondsPerSample: () -> Double
     /// When the most recent setSeries() arrived — the animation clock (v0.4).
     private var lastTick = Date()
+    /// v0.16p: measured tick period (EMA) — the phase between ticks advances
+    /// at the REAL sampler rate, not the configured one, so late/early ticks
+    /// keep the scroll continuous instead of snapping back.
+    private var tickPeriod: Double = 0
     /// v0.16l: settings changes (padding, smoothing, averaging, timeframe)
     /// repaint immediately instead of waiting for the next sampler tick.
     private var settingsObserver: Any?
@@ -196,14 +206,33 @@ final class GraphView: NSView {
         // Called once per sampler tick: restart the animation clock even when
         // values are unchanged, so flat signals keep scrolling instead of
         // freezing at the last frame.
-        // v0.16n: carry the tick's overshoot into the new clock. The buffer
-        // shifts by exactly one sample per tick, so a tick arriving
-        // (elapsed − sps) late used to snap the line BACK by that much when
-        // the scroll offset reset to ~0. Carrying the residual forward keeps
-        // the curve monotonic — it only ever moves left.
+        // v0.16p: accept a tick only once its interval has elapsed (>= 90 %).
+        // A late tick resets the phase to 0 while the body has already reached
+        // the shift boundary — continuous. An EARLY tick leaves the clock
+        // alone, so the phase keeps running and the buffer shift stays
+        // continuous too. v0.16n's overshoot carry re-anchored to `now`,
+        // which snapped the line back on the next on-time tick.
         let now = Date()
-        let sps = max(0.05, secondsPerSample())
-        lastTick = now.addingTimeInterval(-max(0, now.timeIntervalSince(lastTick) - sps))
+        let elapsed = now.timeIntervalSince(lastTick)
+        let configured = max(0.05, secondsPerSample())
+        let period = max(0.05, tickPeriod > 0 ? tickPeriod : configured)
+        if elapsed >= period * 0.9 {
+            // v0.16p: seed/refresh the measured period, but never trust a
+            // first interval that spans a long gap (startup, hidden view) —
+            // seeding the EMA with 60 s once froze the phase forever.
+            if tickPeriod > 0 {
+                tickPeriod = tickPeriod * 0.8 + elapsed * 0.2
+            } else if elapsed < configured * 3 {
+                tickPeriod = elapsed
+            } else {
+                tickPeriod = configured
+            }
+            lastTick = now
+            if TraceEnv.on {
+                FileHandle.standardError.write(
+                    "setSeries view=\(ObjectIdentifier(self).hashValue % 1000) n=\(series.count) period=\(String(format: "%.3f", tickPeriod))\n".data(using: .utf8)!)
+            }
+        }
         needsDisplay = true
     }
 
@@ -383,8 +412,15 @@ final class GraphView: NSView {
         // moves only on sampler ticks; no inter-sample scroll, no trend tip,
         // no newest-segment growth animation.
         let smooth = SettingsStore.shared.settings.smoothGraphs
-        let frac = smooth ? min(1.0, max(0.0, elapsed / sps)) : 0
-        let fracRaw = smooth ? max(0.0, min(2.0, elapsed / sps)) : 0
+        // v0.16p: the phase advances at the MEASURED tick rate.
+        let period = max(0.05, min(tickPeriod > 0 ? tickPeriod : sps, sps * 4))
+        let frac = smooth ? min(1.0, max(0.0, elapsed / period)) : 0
+        let fracRaw = smooth ? max(0.0, min(1.2, elapsed / period)) : 0
+        if TraceEnv.on && Date().timeIntervalSince(TraceEnv.last) > 0.5 {
+            TraceEnv.last = Date()
+            FileHandle.standardError.write(
+                "trace view=\(ObjectIdentifier(self).hashValue % 1000) n=\(series.count) tickPeriod=\(String(format: "%.3f", tickPeriod)) elapsed=\(String(format: "%.3f", elapsed)) frac=\(String(format: "%.3f", frac)) scroll=\(String(format: "%.1f", CGFloat(fracRaw) * 8))\n".data(using: .utf8)!)
+        }
 
         func point(_ s: Series, _ i: Int, _ maxV: Double, scroll: CGFloat) -> NSPoint {
             pointV(s, i, s.values[i], maxV, scroll: scroll)

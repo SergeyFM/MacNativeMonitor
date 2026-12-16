@@ -414,12 +414,19 @@ final class GraphView: NSView {
         let smooth = SettingsStore.shared.settings.smoothGraphs
         // v0.16p: the phase advances at the MEASURED tick rate.
         let period = max(0.05, min(tickPeriod > 0 ? tickPeriod : sps, sps * 4))
-        let frac = smooth ? min(1.0, max(0.0, elapsed / period)) : 0
-        let fracRaw = smooth ? max(0.0, min(1.2, elapsed / period)) : 0
+        // v0.16q: ONE continuous sample position drives everything —
+        // s = (n−1) + phase. The scroll offset (full phase) and the tip
+        // (fill phase) both derive from it, so a tick (n+1, phase→0) moves
+        // s by (1 − phase) ∈ [−0.05, +0.1] samples and the curve stays
+        // monotonic in BOTH phases. The old split jumped back twice: the
+        // growth animation collapsed the newest point onto the previous one
+        // at every tick (fill phase), and the full-phase scroll only reset
+        // continuously when a tick was accepted at phase exactly 1.
+        let phase = smooth ? min(1.05, max(0.0, elapsed / period)) : 0
         if TraceEnv.on && Date().timeIntervalSince(TraceEnv.last) > 0.5 {
             TraceEnv.last = Date()
             FileHandle.standardError.write(
-                "trace view=\(ObjectIdentifier(self).hashValue % 1000) n=\(series.count) tickPeriod=\(String(format: "%.3f", tickPeriod)) elapsed=\(String(format: "%.3f", elapsed)) frac=\(String(format: "%.3f", frac)) scroll=\(String(format: "%.1f", CGFloat(fracRaw) * 8))\n".data(using: .utf8)!)
+                "trace view=\(ObjectIdentifier(self).hashValue % 1000) n=\(series.count) tickPeriod=\(String(format: "%.3f", tickPeriod)) elapsed=\(String(format: "%.3f", elapsed)) phase=\(String(format: "%.3f", phase))\n".data(using: .utf8)!)
         }
 
         func point(_ s: Series, _ i: Int, _ maxV: Double, scroll: CGFloat) -> NSPoint {
@@ -443,7 +450,8 @@ final class GraphView: NSView {
             let maxV = maxVs[si]
             let n = s.values.count
             let full = n >= cap
-            let scroll = full ? CGFloat(fracRaw) * dx : 0
+            // v0.16q: the scroll IS the phase once the buffer is full.
+            let scroll = full ? CGFloat(phase) * dx : 0
 
             // Points to draw; while filling, the newest point animates from
             // the previous point's position into place (grows over the first
@@ -478,14 +486,10 @@ final class GraphView: NSView {
                 }
                 if lastCenter != n - 1 { pts.append(point(s, n - 1, maxV, scroll: scroll)) }
             }
-            if !full, pts.count >= 2 {
-                let e = smooth ? Self.easeOutCubic(min(1.0, frac / 0.6)) : 1.0
-                if e < 1.0 {
-                    let a = pts[pts.count - 2], b = pts[pts.count - 1]
-                    pts[pts.count - 1] = NSPoint(x: a.x + (b.x - a.x) * CGFloat(e),
-                                                 y: a.y + (b.y - a.y) * CGFloat(e))
-                }
-            }
+            // v0.16q: the fill-phase growth animation is gone — the tip
+            // riding the continuous position (below) IS the growth, and
+            // collapsing the newest point onto the previous one at every
+            // tick was the fill-phase jump back.
 
             // v0.16j: the line never waits for the next sample. The newest
             // segment is extended along its OWN trend out to the plot's right
@@ -497,9 +501,13 @@ final class GraphView: NSView {
             let tipX: CGFloat
             let tipV: Double
             if smooth {
-                tipX = full ? head.maxX
-                            : min(head.maxX, pts[pts.count - 1].x + dx * CGFloat(frac))
-                tipV = min(max(0, lastV + slopeV * Double(full ? fracRaw : frac)), maxV)
+                // The tip rides s = (n−1) + phase: while filling it slides
+                // from the previous sample toward the next position; once
+                // the buffer is full the scroll cancels it and the tip rests
+                // pinned at head.maxX ("now").
+                tipX = min(head.maxX,
+                           plot.minX + CGFloat(Double(n - 1) + phase) * dx - scroll)
+                tipV = min(max(0, lastV + slopeV * phase), maxV)
             } else {
                 tipX = pts[pts.count - 1].x   // head rests on the last sample
                 tipV = lastV
@@ -563,7 +571,7 @@ final class GraphView: NSView {
                 guard n > 0 else { continue }
                 let maxV = maxVs[si]
                 let full = n >= cap
-                let scroll = full ? CGFloat(fracRaw) * dx : 0
+                let scroll = full ? CGFloat(phase) * dx : 0
                 // Nearest sample index at the hovered x (inverse of point()).
                 let idx = min(n - 1, max(0, Int(((hx - plot.minX + scroll) / dx).rounded())))
                 let v = s.values[idx]

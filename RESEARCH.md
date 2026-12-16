@@ -238,6 +238,17 @@ findings that settled the design:
   early ticks leave the clock alone (phase keeps running). Trace at steady
   state: `tickPeriod=0.500 elapsed=0.174 frac=0.347` — the 30 fps ramp is
   real. `MNM_TRACE=1` prints it.
+- **One position, not two (v0.16q)**: the remaining leftward jumps came from
+  the split between the two animation halves. While filling, the growth
+  animation lerped the newest point from the previous one's position with
+  `e = ease(frac/0.6)` — at every tick frac reset and the head snapped LEFT
+  by a full sample. Once full, the body scrolled by `fracRaw` which only
+  reset continuously at phase exactly 1. Now a single position
+  `s = (n−1) + phase` feeds both: scroll = (s − (cap−1))·dx once full, and
+  the tip sits at minX + s·dx − scroll, pinned to head.maxX when full. A
+  tick moves s by (1 − phase) ≤ 0.1 samples in either direction. Pixel
+  check: tip x monotonic 113→158 while filling; body shifts +2…+8 px left
+  only (never right) once full.
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

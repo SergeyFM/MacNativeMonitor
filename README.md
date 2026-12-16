@@ -197,6 +197,7 @@ model can be shipped to another.
 - [x] v0.16f/g — status-line vertical centering: per-run `baselineOffset` lifts the text to the bar's middle; every SF Symbol's ink box is measured at runtime and offset so the symbol's center lands on the digits' midline (the drive glyph used to ride low)
 - [x] v0.16h — status-bar power shows the POWER card headline (SMC `PDTR` wall total, chip rails as fallback) — the two surfaces agree on every tick
 - [x] v0.16i — status line never slides: every field pads to its worst-case width with an invisible spacer attachment (space- and digit-widths differ in the condensed face, so char-count padding moved widgets); R/W pairs lose the slash for a plain space
+- [x] v0.16j — graphs: smooth head at every timeframe (unclamped body scroll — a late tick no longer freezes the line; newest segment extrapolated along its trend to "now" and corrected on arrival), plot stops 24 pt before the card border, toolbar timeframe stepper `[-] <value> [+]` with the preset title centered in a fixed-width slot (same list as the Settings dropdown)
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

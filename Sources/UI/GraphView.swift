@@ -101,7 +101,13 @@ final class GraphHoverCoordinator {
 //    Settings.graphWindowSeconds, so the timeframe dropdown affects every
 //    graph without rebuilding anything;
 //  - v0.8: the in-plot legend row was REMOVED — it duplicated the card's
-//    value row; per-series current values now appear only in hover chips.
+//    value row; per-series current values now appear only in hover chips;
+//  - v0.16j: no stutter at any timeframe — the body scroll uses the
+//    UNCLAMPED interval fraction (a late sampler tick used to freeze the
+//    line for the whole overflow), and the newest segment is extrapolated
+//    along its own trend to the plot's right edge between samples, so the
+//    head keeps moving and corrects itself when the next value lands; the
+//    plot also stops 24 pt short of the card border (was 6).
 final class GraphView: NSView {
     /// v0.13: the fixed height constraint from WidgetUI.graph(...), kept so
     /// the main window can adapt graph heights to the viewport.
@@ -127,7 +133,10 @@ final class GraphView: NSView {
     // per-core bars line up vertically with the graphs above/below them, and
     // so nothing (chips, labels) is ever drawn past the right edge.
     static let plotLeftMargin: CGFloat = 36
-    static let plotRightMargin: CGFloat = 6
+    /// v0.16j: the plot stops well before the card border — the newest value
+    /// (and the "now" head) used to end 6 pt from the edge and read as
+    /// touching it.
+    static let plotRightMargin: CGFloat = 24
 
     /// The plotting area (excludes the y-axis label gutter and x-axis strip).
     private var plotRect: NSRect {
@@ -330,8 +339,15 @@ final class GraphView: NSView {
         // every index shifts down by one while frac resets to 0 — the line
         // never jumps. While the buffer is still filling (frac used for the
         // newest-segment growth animation below) there is no scroll offset.
+        //
+        // v0.16j: the BODY scroll uses `fracRaw`, the UNCLAMPED interval
+        // fraction (capped at 2). Clamping at 1 froze the line for the whole
+        // overflow whenever the sampler tick arrived late (a busy main
+        // thread) — the visible stutter. Unclamped, the body simply keeps
+        // sliding left until the tick shifts the buffer, at any timeframe.
         let elapsed = Date().timeIntervalSince(lastTick)
         let frac = min(1.0, max(0.0, elapsed / sps))
+        let fracRaw = max(0.0, min(2.0, elapsed / sps))
 
         func point(_ s: Series, _ i: Int, _ maxV: Double, scroll: CGFloat) -> NSPoint {
             let x = plot.minX + CGFloat(i) * dx - scroll
@@ -350,7 +366,7 @@ final class GraphView: NSView {
             let maxV = maxVs[si]
             let n = s.values.count
             let full = n >= cap
-            let scroll = full ? CGFloat(frac) * dx : 0
+            let scroll = full ? CGFloat(fracRaw) * dx : 0
 
             // Points to draw; while filling, the newest point animates from
             // the previous point's position into place (grows over the first
@@ -377,6 +393,20 @@ final class GraphView: NSView {
                                                  y: a.y + (b.y - a.y) * CGFloat(e))
                 }
             }
+
+            // v0.16j: the line never waits for the next sample. The newest
+            // segment is extended along its OWN trend out to the plot's right
+            // edge ("now"), so the head keeps advancing between ticks at every
+            // timeframe; when the next sample lands, the extrapolation is
+            // replaced by the real value — the curve corrects itself.
+            let lastV = s.values[n - 1]
+            let slopeV = n >= 2 ? s.values[n - 1] - s.values[n - 2] : 0
+            let tipX: CGFloat = full
+                ? plot.maxX
+                : min(plot.maxX, pts[pts.count - 1].x + dx * CGFloat(frac))
+            let tipV = min(max(0, lastV + slopeV * Double(full ? fracRaw : frac)), maxV)
+            pts.append(NSPoint(x: tipX,
+                               y: plot.maxY - CGFloat(tipV / maxV) * plot.height))
 
             // Area fill only for a single series (multi-series stays lines so
             // every series remains readable).
@@ -433,7 +463,7 @@ final class GraphView: NSView {
                 guard n > 0 else { continue }
                 let maxV = maxVs[si]
                 let full = n >= cap
-                let scroll = full ? CGFloat(frac) * dx : 0
+                let scroll = full ? CGFloat(fracRaw) * dx : 0
                 // Nearest sample index at the hovered x (inverse of point()).
                 let idx = min(n - 1, max(0, Int(((hx - plot.minX + scroll) / dx).rounded())))
                 let v = s.values[idx]

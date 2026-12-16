@@ -6,14 +6,14 @@ extension NSToolbarItem.Identifier {
     static let timeframeMenu = NSToolbarItem.Identifier("timeframeMenu")   // v0.7
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSWindowDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var vc: MainViewController!
     private var statusItem: NSStatusItem?
     private var appearanceItem: NSToolbarItem?
     /// v0.7: graph-timeframe picker in the toolbar — a menu item (clock icon)
     /// whose menu is rebuilt on open so the checkmark follows the live value.
-    private let timeframeMenu = NSMenu()
+    private var timeframeStepper: TimeframeStepperView?   // v0.16j
     private var settingsController: SettingsWindowController?
     private let sampler = Sampler()
     private var lastSample: Sample?
@@ -98,6 +98,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
             note.userInfo?["menuBar"] as? Bool == true), let s = lastSample {
             updateStatusTitle(s)
         }
+        // v0.16j: the toolbar stepper mirrors the live value, whatever
+        // surface changed it (its own buttons, the Settings dropdown, or a
+        // hand-edited settings.json reload).
+        timeframeStepper?.refresh()
     }
 
     // MARK: window delegate
@@ -122,14 +126,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         // toolbar rendering (no custom views).
         switch itemIdentifier {
         case .timeframeMenu:
-            // v0.7: timeframe dropdown next to the theme/settings buttons.
-            let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
+            // v0.16j: "[-] <current timeframe> [+]" — round buttons with the
+            // live preset title centered in a fixed-width slot between them;
+            // stepping never resizes the item. Same list as the Settings ▸
+            // General dropdown, which stays for direct jumps.
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = ""
             item.paletteLabel = "Timeframe"
-            item.toolTip = "Graph timeframe"
-            item.image = NSImage(systemSymbolName: "clock", accessibilityDescription: "Timeframe")
-            timeframeMenu.delegate = self
-            item.menu = timeframeMenu
+            item.toolTip = "Graph timeframe — − / + step through the presets"
+            let stepper = TimeframeStepperView()
+            stepper.onStep = { [weak self] dir in self?.stepTimeframe(dir) }
+            stepper.refresh()
+            timeframeStepper = stepper
+            item.view = stepper
             return item
         case .appearanceToggle:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
@@ -197,30 +206,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    // MARK: timeframe picker (v0.7)
+    // MARK: timeframe picker (v0.7, stepper v0.16j)
 
-    /// Rebuild the toolbar timeframe menu right before it opens: one item per
-    /// option, checkmark on the live value.
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === timeframeMenu else { return }
-        menu.removeAllItems()
+    /// v0.16j: the toolbar stepper cycles the same option list as the
+    /// Settings ▸ General dropdown. Persisted immediately like the old menu:
+    /// graphs read the value live; the settings form reloads when it opens.
+    /// A value that matches no option (hand-edited settings.json) steps from
+    /// the NEAREST preset, mirroring the decoder's snap rule.
+    func stepTimeframe(_ dir: Int) {
+        let opts = MonitorSettings.timeframeOptions
         let cur = SettingsStore.shared.settings.graphWindowSeconds
-        for opt in MonitorSettings.timeframeOptions {
-            let mi = NSMenuItem(title: opt.label, action: #selector(pickTimeframe(_:)), keyEquivalent: "")
-            mi.target = self
-            mi.state = opt.seconds == cur ? .on : .off
-            mi.representedObject = NSNumber(value: opt.seconds)
-            menu.addItem(mi)
-        }
-    }
-
-    @objc private func pickTimeframe(_ sender: NSMenuItem) {
-        guard let num = sender.representedObject as? NSNumber else { return }
-        let value = num.doubleValue
-        guard value != SettingsStore.shared.settings.graphWindowSeconds else { return }
-        // Toolbar controls have no Save button: persist immediately. Graphs
-        // read the value live; the settings form reloads when it opens.
-        SettingsStore.shared.update({ $0.graphWindowSeconds = value })
+        let idx = opts.firstIndex(where: { $0.seconds == cur })
+            ?? opts.indices.min(by: { abs(opts[$0].seconds - cur) < abs(opts[$1].seconds - cur) })
+            ?? 0
+        let next = min(opts.count - 1, max(0, idx + dir))
+        guard next != idx, opts[next].seconds != cur else { return }
+        SettingsStore.shared.update({ $0.graphWindowSeconds = opts[next].seconds })
     }
 
     // MARK: status item

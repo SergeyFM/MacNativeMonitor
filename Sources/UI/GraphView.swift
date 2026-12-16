@@ -140,6 +140,13 @@ final class GraphView: NSView {
     /// both into deceleration/acceleration, so the body never jumps.
     private var scrollShown: CGFloat? = nil
     private var lastDraw = Date()
+    /// v0.16t: ABSOLUTE sample position (index of the newest sample, ever).
+    /// The windowed count resets at cap, which made the scroll target a
+    /// sawtooth (ramp, collapse, ramp): the low-pass then eased RIGHT on
+    /// every tick before the new ramp pushed LEFT — the visible jitter. With
+    /// the absolute position the target only ever grows: scroll =
+    /// (samplePos + phase − (cap−1))·dx, continuous across ticks.
+    private var samplePos: Double = -1
     /// v0.16p: measured tick period (EMA) — the phase between ticks advances
     /// at the REAL sampler rate, not the configured one, so late/early ticks
     /// keep the scroll continuous instead of snapping back.
@@ -269,6 +276,12 @@ final class GraphView: NSView {
             }
             tickPeriod = min(max(tickPeriod, configured * 0.5), configured * 4)
             lastTick = now
+            // v0.16t: advance the absolute sample position with the tick.
+            if samplePos < 0 {
+                samplePos = Double(series.first?.values.count ?? 1) - 1
+            } else {
+                samplePos += 1
+            }
             if TraceEnv.on {
                 FileHandle.standardError.write(
                     "setSeries view=\(ObjectIdentifier(self).hashValue % 1000) n=\(series.count) period=\(String(format: "%.3f", tickPeriod)) elapsed=\(String(format: "%.3f", elapsed))\n".data(using: .utf8)!)
@@ -475,9 +488,15 @@ final class GraphView: NSView {
         }
 
         // v0.16s: low-pass the scroll toward its target (τ ≈ 0.12 s).
+        // v0.16t: the target is the ABSOLUTE position (never resets at cap),
+        // so it is monotonic and the filter has no sawtooth to chase.
+        let n0 = series.first?.values.count ?? 0
+        if samplePos >= 0, Double(n0) < min(Double(cap), samplePos + 1) {
+            samplePos = Double(n0 - 1)   // resync: window change, sampler reset
+        }
         let scrollTarget: CGFloat =
-            (series.first.map { $0.values.count >= cap } ?? false)
-            ? CGFloat(phase) * dx : 0
+            (n0 >= cap && samplePos >= 0)
+            ? CGFloat(samplePos + phase - Double(cap - 1)) * dx : 0
         let nowD = Date()
         let dtD = min(0.5, max(0.0, nowD.timeIntervalSince(lastDraw)))
         lastDraw = nowD
@@ -584,7 +603,7 @@ final class GraphView: NSView {
                 // pinned at head.maxX ("now"). Its value eases from the
                 // predicted head to the real sample (v0.16r).
                 tipX = min(head.maxX,
-                           plot.minX + CGFloat(Double(n - 1) + phase) * dx - scroll)
+                           plot.minX + CGFloat(samplePos + phase) * dx - scroll)
                 tipV = min(max(0, headV + slopeV * phase), maxV)
                 if headShown.count > si { headShown[si] = tipV }
             } else {
@@ -626,7 +645,7 @@ final class GraphView: NSView {
             // with the trend reads as the curve catching up to the marker
             // instead of the line teleporting. Settings → "Last-value dots".
             if SettingsStore.shared.settings.showHeadDots {
-                let tx = plot.minX + CGFloat(n - 1) * dx - scroll
+                let tx = plot.minX + CGFloat(samplePos) * dx - scroll
                 let ty = plot.maxY
                     - CGFloat(min(max(0, s.values[n - 1]), maxV) / maxV) * plot.height
                 NSColor(calibratedWhite: 1.0, alpha: 0.9).setFill()

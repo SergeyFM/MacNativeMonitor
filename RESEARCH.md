@@ -272,6 +272,17 @@ findings that settled the design:
   (τ ≈ 0.12 s) of the target, turning both into deceleration/acceleration.
   Frame-pair correlation after: every pair translates leftward (+1…+8 px),
   none rightward, none static.
+- **The sawtooth was in the target (v0.16t)**: a low-pass of a sawtooth
+  overshoots — the windowed count resets at cap, so phase × dx collapsed to 0
+  on every tick and the displayed scroll eased RIGHT for ~τ before the new
+  ramp pushed LEFT: the residual "moves a little right, then more left"
+  jitter. Fix: track an ABSOLUTE sample position (samplePos, +1 per accepted
+  tick, resynced only when the window or sampler resets) and make the target
+  (samplePos + phase − (cap−1))·dx, which is monotonic for all time. A
+  first-order filter of a monotonic signal is monotonic: rightward motion is
+  now impossible by construction, and the tip/bold dot ride the same
+  absolute coordinate. Load-bump check: the step edge tracks 326 → 275 px
+  leftward with no rightward excursion.
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

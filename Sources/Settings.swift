@@ -247,8 +247,9 @@ struct MonitorSettings: Codable, Equatable {
     /// every raw sample). On by default; Settings → General checkbox.
     var graphAvgPoints = true
     /// v0.16l/m: clearance (pt) between the last value of a graph and the
-    /// right plot edge / card border. 0…64, default 24; Settings → General.
-    var graphPadding: Double = 24
+    /// right plot edge / card border. 0…64, default 40 (v0.16n: 24 read as
+    /// "no effect"); Settings → General.
+    var graphPadding: Double = 40
     /// v0.16l: smooth graphs on/off — on interpolates between samples (the
     /// line keeps moving and extrapolates its newest segment); off renders
     /// the classic stepped curve that moves only on sampler ticks.
@@ -307,7 +308,7 @@ struct MonitorSettings: Codable, Equatable {
         graphWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .graphWindowSeconds) ?? 60
         statusSmoothSeconds = try c.decodeIfPresent(Double.self, forKey: .statusSmoothSeconds) ?? 5
         graphAvgPoints = try c.decodeIfPresent(Bool.self, forKey: .graphAvgPoints) ?? true
-        graphPadding = try c.decodeIfPresent(Double.self, forKey: .graphPadding) ?? 24
+        graphPadding = try c.decodeIfPresent(Double.self, forKey: .graphPadding) ?? 40
         smoothGraphs = try c.decodeIfPresent(Bool.self, forKey: .smoothGraphs) ?? true
         sensors = try c.decodeIfPresent(SensorConfig.self, forKey: .sensors) ?? SensorConfig()
         widgets = try c.decodeIfPresent([WidgetConfig].self, forKey: .widgets) ?? WidgetCatalog.defaultWidgets()

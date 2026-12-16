@@ -157,7 +157,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         padRow.spacing = 8
         let padLabel = fieldLabel("Graph padding (pt):")
         padLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
-        graphPaddingField = NSTextField(string: "24")
+        graphPaddingField = NSTextField(string: "40")
         graphPaddingField.widthAnchor.constraint(equalToConstant: 70).isActive = true
         graphPaddingField.target = self
         graphPaddingField.action = #selector(graphPaddingChanged)

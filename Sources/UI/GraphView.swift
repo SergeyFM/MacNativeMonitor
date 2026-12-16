@@ -189,7 +189,14 @@ final class GraphView: NSView {
         // Called once per sampler tick: restart the animation clock even when
         // values are unchanged, so flat signals keep scrolling instead of
         // freezing at the last frame.
-        lastTick = Date()
+        // v0.16n: carry the tick's overshoot into the new clock. The buffer
+        // shifts by exactly one sample per tick, so a tick arriving
+        // (elapsed − sps) late used to snap the line BACK by that much when
+        // the scroll offset reset to ~0. Carrying the residual forward keeps
+        // the curve monotonic — it only ever moves left.
+        let now = Date()
+        let sps = max(0.05, secondsPerSample())
+        lastTick = now.addingTimeInterval(-max(0, now.timeIntervalSince(lastTick) - sps))
         needsDisplay = true
     }
 
@@ -544,20 +551,26 @@ final class GraphView: NSView {
         }
     }
 
-    /// Relative time label for the x axis: "now", "45s", "2m", "1.5m", "3h".
-    static func timeLabel(_ seconds: Double) -> String {
+    /// v0.16n: x-axis coordinates as the user's LOCAL wall-clock time —
+    /// "…:…:ss" for windows up to 5 min (seconds matter there), "…:…mm"
+    /// beyond; the right edge stays "now". Relative offsets ("45s", "3h")
+    /// hid where on the clock an event actually happened.
+    static func timeLabel(_ seconds: Double, now: Date = Date()) -> String {
         if seconds < 0.5 { return "now" }
-        if seconds < 60 { return String(format: "%.0fs", seconds) }
-        let minutes = seconds / 60
-        if minutes < 60 {
-            return minutes == minutes.rounded()
-                ? String(format: "%.0fm", minutes)
-                : String(format: "%.1fm", minutes)
-        }
-        let hours = seconds / 3600
-        return hours == hours.rounded() ? String(format: "%.0fh", hours)
-                                        : String(format: "%.1fh", hours)
+        let d = now.addingTimeInterval(-seconds)
+        if seconds <= 300 { return wallMedium.string(from: d) }
+        return wallShort.string(from: d)
     }
+    private static let wallMedium: DateFormatter = {
+        let f = DateFormatter()
+        f.timeStyle = .medium   // locale-aware, with seconds
+        return f
+    }()
+    private static let wallShort: DateFormatter = {
+        let f = DateFormatter()
+        f.timeStyle = .short    // locale-aware, no seconds
+        return f
+    }()
 }
 
 // Per-core CPU bar strip: one vertical bar per core, height = utilization.

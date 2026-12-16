@@ -213,6 +213,14 @@ findings that settled the design:
   shrank every graph; it now IS the right-edge clearance — the gap between
   the last value and the card border (0…64 pt, default 24; measured 544 →
   568 px plot right edge at 24 → 0).
+- **The backward jump (v0.16n)**: a sampler tick arriving (e − sps) late left
+  the scroll offset at e/sps·dx, then reset it to ~0 while the buffer shifted
+  by one sample — the line snapped BACK by (e − sps)·dx on every late tick.
+  The tick now carries its overshoot into the new clock
+  (`lastTick = now − max(0, e − sps)`), so screen position
+  `minX + i·dx − scroll` is invariant across the shift: the curve only ever
+  moves forward. X-axis ticks became local wall-clock times (DateFormatter,
+  locale-aware; seconds for ≤5 min windows) instead of relative offsets.
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

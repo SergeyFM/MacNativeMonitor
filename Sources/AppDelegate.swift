@@ -333,13 +333,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
             img.isTemplate = true
             let att = NSTextAttachment()
             att.image = img
-            // v0.16f: sink the symbol so its vertical CENTER matches the
-            // digits' center (x-height midline), instead of riding high on
-            // the baseline; the text stays where the cell puts it.
-            att.bounds = NSRect(x: 0, y: -3, width: img.size.width, height: img.size.height)
+            // v0.16f: sink the symbol so its ink CENTER matches the digits'
+            // ink midline; the offset is per symbol (see symbolBoundsY).
+            att.bounds = NSRect(x: 0, y: Self.symbolBoundsY(name), width: img.size.width, height: img.size.height)
             return NSAttributedString(attachment: att)
         }
-        return NSAttributedString(string: fallback + " ", attributes: [.font: Self.statusFont, .baselineOffset: 1.5])
+        return NSAttributedString(string: fallback + " ", attributes: [.font: Self.statusFont, .baselineOffset: 0.7])
+    }
+
+    // v0.16f: every SF Symbol keeps its ink at a different place inside its
+    // image box (a wide flat drive glyph vs a tall bolt), so one shared
+    // attachment offset cannot center them all. Measure each symbol's alpha
+    // bounding box once and shift it so the ink CENTER lands on the digits'
+    // ink center; "cpu" is the reference whose offset was visually verified.
+    private static var symbolOffsetCache: [String: CGFloat] = [:]
+    private static func symbolBoundsY(_ name: String) -> CGFloat {
+        if let v = symbolOffsetCache[name] { return v }
+        let refY: CGFloat = -3.5
+        let refName = "cpu"
+        let v: CGFloat
+        if name == refName {
+            v = refY
+        } else {
+            let (_, cs) = symbolInkCenter(name)
+            let (_, cr) = symbolInkCenter(refName)
+            v = refY + cr - cs
+        }
+        symbolOffsetCache[name] = v
+        return v
+    }
+
+    /// (image height, ink-center distance from the image BOTTOM) of a symbol.
+    private static func symbolInkCenter(_ name: String) -> (CGFloat, CGFloat) {
+        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil),
+              let cfg = img.withSymbolConfiguration(
+                  NSImage.SymbolConfiguration(pointSize: statusFont.pointSize + 1.5, weight: .medium))
+        else { return (0, 0) }
+        let w = max(1, Int(ceil(cfg.size.width)))
+        let h = max(1, Int(ceil(cfg.size.height)))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                         isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return (0, 0) }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        cfg.draw(in: NSRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
+        NSGraphicsContext.restoreGraphicsState()
+        var top = h, bot = -1
+        if let data = rep.bitmapData {
+            let bpr = rep.bytesPerRow
+            for y in 0..<h {
+                for x in 0..<w where data[y * bpr + x * 4 + 3] > 38 {
+                    if y < top { top = y }
+                    if y > bot { bot = y }
+                }
+            }
+        }
+        guard bot >= top else { return (CGFloat(h), CGFloat(h) / 2) }
+        let centerFromBottom = CGFloat(h) - (CGFloat(top) + CGFloat(bot)) / 2
+        return (CGFloat(h), centerFromBottom)
     }
 
     /// v0.16: light rolling average for the status line. Each metric keeps a
@@ -464,7 +516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         // v0.16f: the status-cell pins the baseline, so the text is lifted
         // with a per-run baselineOffset and the symbol is sunk with the
         // attachment bounds until both vertical centers sit mid-bar.
-        let attrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont, .baselineOffset: 1.5]
+        let attrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont, .baselineOffset: 0.7]
         let attr = NSMutableAttributedString()
         for (i, p) in parts.enumerated() {
             if i > 0 { attr.append(NSAttributedString(string: Self.statusGutter, attributes: attrs)) }

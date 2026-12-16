@@ -1,3 +1,56 @@
+# v0.17.0 — graphs that scroll like a chart recorder
+
+**v0.17.0** — the graph-motion campaign (v0.16j → v0.16u) plus the status
+line's final stability round: continuous sub-tick scrolling at every
+timeframe, a monotonic absolute-position scroll that only ever moves left,
+catch-up head easing with a bold last-value dot, bucket-averaged density on
+long timeframes, the "now clearance" setting, and a constant-width
+space-separated status line. Docs and screenshots refreshed to match.
+
+![Main window](https://raw.githubusercontent.com/SergeyFM/MacNativeMonitor/main/screenshots/main-window.png)
+
+## What's new in v0.17.0
+
+### Graphs — motion spec
+- **Continuous scroll**: a sub-tick phase extrapolates the head along its
+  trend between samples; once full, the body slides left at exactly one
+  sample per tick. Verified at every timeframe and refresh interval:
+  frame-pair correlation shows leftward translation on every pair, none
+  rightward, none static.
+- **Monotonic by construction**: scroll = (samplePos + phase − (cap−1))·dx
+  on an absolute sample position, low-passed (τ ≈ 0.12 s). A first-order
+  filter of a monotonic signal is monotonic — the right-then-left jitter
+  (a sawtooth target under the filter) is gone, and points carry the same
+  absolute index so head, curve, dot and hover never disagree.
+- **Catch-up, not teleport**: a sample that disagrees with the trend eases
+  the newest segment from predicted to real over ~1.5 ticks, re-anchored
+  each tick so chained corrections chain; a bold white-halo dot marks the
+  true sample (Settings ▸ Last-value dots).
+- **Density**: long timeframes bucket-average to ~2.5 pts/px (94 → 2.47
+  measured on a 6 h ring); the exact newest sample is always the head.
+
+### Settings (schema 11)
+- **Now clearance (pt)** — 0…64, default 40: only the "now" head pulls in,
+  the card border stays put.
+- **Long-timeframe points** (on), **Smooth graphs** (on), **Last-value
+  dots** (on) — all apply live.
+- 12 timeframe presets, 15 s … 24 h, over a 180 000-sample ring.
+
+### Status line
+- Constant-width fields padded to each format's worst case (invisible
+  spacer attachments): 466 px on 12/12 ticks while every value churns;
+  R/W pairs space-separated, no slash.
+
+## Verification
+- `./build.sh` exit 0; `--selftest` exit 0.
+- Frame-pair correlation + load-bump edge tracking: leftward-only motion.
+- Settings rows verified on screen (toggle A/B: 4 vs 6 dot pixels).
+- Screenshots re-shot on v0.17.0 (main window light + dark, menubar item,
+  status menu, settings top + sensors); settings-example.json byte-identical
+  to the live config.
+
+---
+
 # v0.16.0 — the status line becomes a real instrument
 
 **v0.16.0** — eight rounds of menu-bar rework (v0.16 → v0.16h): the same data

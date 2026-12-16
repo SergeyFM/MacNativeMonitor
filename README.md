@@ -25,7 +25,7 @@ flows — sampled every second, drawn as live graphs, and exportable as a single
 settings file. Everything works without sudo because every metric comes from a
 sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 
-## Features (v0.16.0)
+## Features (v0.17.0)
 
 | Section | Data | Source API (sudoless) |
 |---|---|---|
@@ -42,6 +42,55 @@ sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 | Processes | count, top CPU (**10 s average**, list refreshes every 5 s), top memory | `libproc` |
 | Memory Errors | **macOS memory-error ledger** (`memory_errors.db`: correctable/uncorrected counts) + unified-log memory-error entries | `sudo sqlite3 /private/var/db/mmaintenanced/memory_errors.db`, `system_profiler SPMemoryDataType` |
 | System Errors | unified-log **E/F counts** (60 s window + totals), newest message, and a **filterable error-list window** (source + timeframe filters, hover-tipped columns, expandable rows, per-row web search) | `log show` in incremental slices |
+
+What's new in v0.17:
+
+- **Graphs scroll like a chart recorder** — the curve advances continuously
+  between samples (a sub-tick phase extrapolates the head along its trend),
+  and once the buffer is full the body slides left at exactly one sample per
+  tick. The scroll is driven by an absolute sample position and low-passed,
+  so it is monotonic: the line only ever moves left — no jumps, no easing
+  back, at any timeframe or refresh interval.
+- **Catch-up, not teleport** — when a new sample disagrees with the trend,
+  the newest segment eases from the predicted value to the real one over
+  ~1.5 ticks (re-anchored every tick, so consecutive corrections chain
+  instead of snapping), and a bold white-halo dot marks the true newest
+  sample the instant it lands (Settings ▸ General ▸ Last-value dots).
+- **Readable density on long timeframes** — series points are
+  bucket-averaged to ~2.5 points/pixel (Settings ▸ General ▸ Long-timeframe
+  points); the exact newest sample is always the drawn head. 12 presets from
+  15 s to 24 h, backed by a 180 000-sample history ring.
+- **"Now clearance"** — the setting (default 40 pt) pulls only the "now"
+  head (tip, now line, time ticks) in; the card border stays put, so the
+  space appears inside the box.
+- **Smooth graphs toggle** — off restores the classic stepped curve that
+  moves once per tick.
+- **Status line never slides** — every field pads to its format's
+  worst-case width with an invisible spacer attachment, R/W pairs are
+  space-separated (no slash), and the line holds one pixel width while
+  every value churns.
+
+### Graph behavior (spec)
+
+- **Scrolling** — sample position `s = samplePos + phase` is the single
+  source of truth: while filling, the tip rides `s` to the "now" edge; once
+  full, `scroll = (samplePos + phase − (cap−1))·dx` (low-passed, τ ≈ 0.12 s)
+  and every point carries the same absolute index (`pointIndexOffset`), so
+  head, curve, bold dot and hover crosshair never disagree. A first-order
+  filter of a monotonic signal is monotonic: rightward motion is impossible
+  by construction.
+- **Tick acceptance** — a tick is accepted at ≥ 90 % of the configured rate;
+  the measured tick period (EMA, 60 % lean on the measurement) only feeds
+  the phase denominator, so late ticks land at phase ≈ 1 and early ticks
+  leave the clock running.
+- **Head easing** — per series: `headFrom → headTo` over max(0.2 s,
+  1.5 × period) with easeOutCubic, `headShown` fed back as the next `from`;
+  the trend-extrapolated tip sits at `headV + slopeV × phase`.
+- **Averaging** — buckets of `ceil(n / max(64, 2.5 × width))` samples drawn
+  at their mean and center time; the raw newest sample is appended last.
+- **Clearance geometry** — `plotRightMargin = 24 pt` (border) is fixed;
+  `head.width = plot.width − clearance` moves only the head-dependent
+  mapping (tip, now line, ticks, hover inverse).
 
 What's new in v0.16:
 
@@ -197,18 +246,10 @@ model can be shipped to another.
 - [x] v0.16f/g — status-line vertical centering: per-run `baselineOffset` lifts the text to the bar's middle; every SF Symbol's ink box is measured at runtime and offset so the symbol's center lands on the digits' midline (the drive glyph used to ride low)
 - [x] v0.16h — status-bar power shows the POWER card headline (SMC `PDTR` wall total, chip rails as fallback) — the two surfaces agree on every tick
 - [x] v0.16i — status line never slides: every field pads to its worst-case width with an invisible spacer attachment (space- and digit-widths differ in the condensed face, so char-count padding moved widgets); R/W pairs lose the slash for a plain space
-- [x] v0.16j — graphs: smooth head at every timeframe (unclamped body scroll — a late tick no longer freezes the line; newest segment extrapolated along its trend to "now" and corrected on arrival), plot stops 24 pt before the card border, toolbar timeframe stepper `[-] <value> [+]` with the preset title centered in a fixed-width slot (same list as the Settings dropdown)
-- [x] v0.16k — toolbar control keeps the real dropdown between the −/+ buttons (`[-] <dropdown> [+]`, fixed-width slot); long timeframes bucket-average series points (~2.5 pts/px) so 15 m…6 h lines stay readable instead of turning into noise bands — Settings ▸ General "Average points" checkbox (on by default, schema 9); the exact newest sample always stays the drawn head
-- [x] v0.16l — graph padding option (Settings ▸ General, pt), smooth-graphs on/off (off = classic stepped curve), 15 s / 12 h / 24 h timeframes (history ring raised to 180 000 samples so 24 h keeps real history), settings changes repaint graphs immediately
-- [x] v0.16m — padding means the right-edge clearance only (gap between the last value and the card border, 0…64 pt, default 24) — v0.16l had added it to all four insets and shrank every graph; averaging hint drops the timeframe names
-- [x] v0.16n — padding default 40 pt (24 read as "no effect"); scroll is now continuous across ticks (a late tick carried its overshoot into the new clock instead of snapping the line back); x-axis coordinates show the user's LOCAL wall-clock time ("19:21:46 … now", locale-aware; seconds shown up to 5 min windows)
-- [x] v0.16o — x-axis back to relative time labels ("45s", "2m", "now"); the clearance setting renamed "Now clearance (pt)": the graph box border no longer moves — only the "now" head (tip, now line, newest sample, time ticks) pulls in, leaving the space inside the box
-- [x] v0.16p — smooth scroll fixed for real: a measured tick-period EMA (seeded from the configured rate, never from a long startup gap) with a 90 % accept gate keeps the sub-tick phase continuous across late/early ticks; v0.16n's overshoot carry snapped the line back on the next on-time tick, and an EMA seeded with a 60 s first interval froze the phase completely
-- [x] v0.16q — one continuous sample position s = (n−1) + phase drives scroll AND the tip: the fill-phase growth animation (which collapsed the newest point onto the previous one at every tick — the head jumped LEFT a full sample) is gone; the full-phase scroll is the phase itself, so the body only ever slides left (verified: tip monotonic right while filling, body shifts +2…+8 px left only, zero rightward jumps when full)
-- [x] v0.16r — catch-up, not teleport: when a new sample disagrees with the trend, the head EASES from the predicted value to the real one over ~1.5 ticks (each tick re-anchors, so chained corrections stay smooth), and a bold white-halo dot marks the true newest sample the instant it lands; Settings → "Last-value dots" toggles the dot (on by default)
-- [x] v0.16s — no more leftward jumps at full scroll: the tick gate uses the configured rate (the EMA self-locked at 1 s and stalled half of every second), the period EMA leans 60 % on the measured interval, and the displayed scroll is a first-order low-pass (τ ≈ 0.12 s) of phase × dx — stalls become decelerations, hops become accelerations (verified: every frame pair translates leftward +1…+8 px, none rightward)
-- [x] v0.16t — kill the right-then-left jitter: the low-pass target was still a sawtooth (the windowed count resets at cap, so the target collapsed to 0 on every tick and the filter eased back right before the new ramp pushed left). The target is now the ABSOLUTE sample position (scroll = (samplePos + phase − (cap−1))·dx, monotonic forever), so a first-order filter of it can never move right; a load bump tracks purely leftward (326 → 275 px across frames)
-- [x] v0.16u — fix the empty right half v0.16t introduced: absolute scroll needs absolute POINT indices too — window-relative 0…cap−1 indices left the whole curve sitting overflow·dx left of the head (flat pinned tail + empty right region). Points and the hover crosshair now carry the same offset (pointIndexOffset = samplePos − (cap−1) when full); data spans edge-to-edge again with the dots at "now", and the leftward scroll re-verifies (+4…+6 px per frame pair)
+- [x] v0.16j–k — graph head: smooth sub-tick scrolling at every timeframe with a trend-extrapolated tip; toolbar `[-] <dropdown> [+]` keeping the real preset list in a fixed-width slot; bucket-averaged density on long timeframes (~2.5 pts/px, Settings toggle, schema 9)
+- [x] v0.16l–o — graph options: smooth-graphs on/off, 15 s / 12 h / 24 h presets over a 180 000-sample history ring; the padding setting redefined twice — finally "Now clearance (pt)": the card border stays put and only the "now" head (tip, now line, ticks) pulls in, default 40; relative time labels ("45s", "2m", "now")
+- [x] v0.16p–u — the scroll campaign: configured-rate tick gate with a measured-period EMA for the phase, one continuous sample position driving scroll AND tip, catch-up head easing with a bold last-value dot, and a monotonic absolute-position scroll under a τ ≈ 0.12 s low-pass — the line only ever moves left, at every timeframe and refresh interval (verified by frame-pair correlation and load-bump tracking)
+- [x] v0.17.0 — release: graph-behavior spec, docs + screenshots refresh, settings schema 11
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

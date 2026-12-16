@@ -149,7 +149,7 @@ census ×2, macmon oracle cross-check). Summary of what it settled:
   unverified — skipped deliberately.
 - SMC die temps (Tp09/Tp0A/…, Tf0A/…) duplicate IOHID sensors — skip.
 
-## v0.16 status-line research (2026-12-16)
+## Status-line & graph-motion research (v0.16 → v0.17)
 
 The menu-bar readout went through five user-driven rounds (v0.16b→h); the
 findings that settled the design:
@@ -219,8 +219,7 @@ findings that settled the design:
   The tick now carries its overshoot into the new clock
   (`lastTick = now − max(0, e − sps)`), so screen position
   `minX + i·dx − scroll` is invariant across the shift: the curve only ever
-  moves forward. X-axis ticks became local wall-clock times (DateFormatter,
-  locale-aware; seconds for ≤5 min windows) instead of relative offsets.
+  moves forward.
 - **What padding really means (v0.16o)**: shrinking the box was the wrong
   shape — the box border now stays where v0.16j put it and the setting
   ("Now clearance (pt)") pulls only the head in: data x-mapping, the tip,

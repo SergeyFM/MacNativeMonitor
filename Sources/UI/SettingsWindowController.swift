@@ -836,27 +836,42 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         alert.informativeText = ("The brief shows as the gray label on this row and as the\n"
             + "tooltip when you hover the indicator in the main window.\n"
             + "The long description is the fallback when the brief is empty.")
-        let descField = NSTextField(string: current)
-        descField.frame = NSRect(x: 0, y: 0, width: 340, height: 22)
-        let briefField = NSTextField(string: currentBrief)
-        briefField.frame = NSRect(x: 0, y: 0, width: 340, height: 22)
-        let descCap = NSTextField(labelWithString: "Description:")
+        // v0.16e: fixed-frame container instead of a stack — the stack inside
+        // an NSAlert accessory collapsed the fields; the main description is
+        // now a THREE-LINE text view.
+        let W: CGFloat = 380
+        let descTV = NSTextView(frame: NSRect(x: 0, y: 0, width: W, height: 58))
+        descTV.string = current
+        descTV.font = NSFont.systemFont(ofSize: 11)
+        descTV.isRichText = false
+        descTV.isAutomaticQuoteSubstitutionEnabled = false
+        let descScroll = NSScrollView(frame: NSRect(x: 0, y: 48, width: W, height: 58))
+        descScroll.documentView = descTV
+        descScroll.borderType = .bezelBorder
+        descScroll.hasVerticalScroller = true
+        descScroll.autohidesScrollers = true
+        let descCap = NSTextField(labelWithString: "Description (3 lines):")
         descCap.font = NSFont.systemFont(ofSize: 10)
         descCap.textColor = .secondaryLabelColor
+        descCap.frame = NSRect(x: 0, y: 110, width: W, height: 14)
+        let briefField = NSTextField(frame: NSRect(x: 0, y: 6, width: W, height: 22))
+        briefField.stringValue = currentBrief
         let briefCap = NSTextField(labelWithString: "Brief description (tooltip):")
         briefCap.font = NSFont.systemFont(ofSize: 10)
         briefCap.textColor = .secondaryLabelColor
-        let stack = NSStackView(views: [descCap, descField, briefCap, briefField])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 3
-        alert.accessoryView = stack
+        briefCap.frame = NSRect(x: 0, y: 32, width: W, height: 14)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: W, height: 126))
+        container.addSubview(descCap)
+        container.addSubview(descScroll)
+        container.addSubview(briefCap)
+        container.addSubview(briefField)
+        alert.accessoryView = container
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = descField
+        alert.window.initialFirstResponder = descTV
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
-            let text = descField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = descTV.string.trimmingCharacters(in: .whitespacesAndNewlines)
             let brief = briefField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             self.store.apply({ s in
                 guard let i = s.widgets.firstIndex(where: { $0.id == id }) else { return }

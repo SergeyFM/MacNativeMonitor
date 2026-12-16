@@ -157,10 +157,13 @@ window, a right click shows a small Settings… / About / Quit menu. Every
 indicator enabled under Settings ▸ Widgets contributes one fixed-width
 icon+value part to that item; rate parts read as `R/W` pairs (v0.16) and a
 rolling-average window (Settings ▸ General ▸ Status smoothing) smooths every
-value so single-sample spikes stop flickering the menu bar. Since v0.16c the
-fields are right-aligned to a constant character count and widgets join with
-a uniform gutter, so spacing between indicators is even and the line never
-slides left/right when a value changes digit count.
+value so single-sample spikes stop flickering the menu bar. Since v0.16e the
+parts are monochrome **SF Symbols** (`bolt.fill`, `cpu`, `display`,
+`thermometer`, `fanblades`, `network`, `memorychip`, `gauge.with.needle`,
+`internaldrive` — the generally accepted small-size icon set) in a condensed
+tabular-numeral font, the icon sits flush against its value and widgets join
+with a uniform gutter, so the line is compact, evenly spaced and never
+slides when a value changes digit count.
 Configuration lives in
 `~/Library/Application Support/MacNativeMonitor/settings.json` and can be
 exported/imported as a single JSON file (Settings ▸ Export…/Import…). The file
@@ -223,6 +226,7 @@ model can be shipped to another.
 - [x] v0.16 — status line: Disks indicator = boot-volume free space + read/write rates, Network = globe icon with a simple `R/W` pair, Memory Bandwidth = read/write pair instead of a summed total; rolling-average smoothing for every menu-bar value with a Settings ▸ General window popup (schema 7)
 - [x] v0.16c — status-line polish: even inter-widget gutters, constant-width right-aligned fields (the line no longer slides when a value changes digit count), 🧠 Memory + 💨 Bandwidth icons, smaller menu-bar font
 - [x] v0.16d — brief description per indicator (gray label on the Settings row, hover tooltip in the main window; ⓘ edits brief + long description, schema 8); compact status line (2-space gutter, 4-char integer-mantissa fields, ~15 % narrower); 💭 replaces the Memory brain icon
+- [x] v0.16e — status line on monochrome SF Symbols with a condensed tabular-numeral font (line 434 px, icon flush against values); Dock-tile reopen brings the window back; ⓘ sheet rebuilt (3-line description box + brief field)
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

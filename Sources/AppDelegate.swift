@@ -232,7 +232,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
             // v0.5: fully monospaced font — every character (including the
             // padding spaces) has the same width, so fixed character counts
             // per status part keep the menu-bar item a constant length.
-            button.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize - 2, weight: .regular)
+            // v0.16e: the title is attributed (symbol attachments + condensed
+            // runs); this is only the fallback face for an empty readout.
+            button.font = Self.statusFont
             // v0.11: NO menu attached. Left click opens the main window
             // directly; right click pops the small menu (statusItemClicked).
             button.target = self
@@ -279,6 +281,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// v0.16e: clicking the Dock tile while the window is closed brings it
+    /// back. Without this handler AppKit just activates the app and the
+    /// window "doesn't appear" after the user closed it.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { showMainWindow() }
+        return true
+    }
+
     /// v0.3: the status line is assembled from the per-widget "Status bar"
     /// checkboxes (Settings → Widgets). Defaults keep the v0.2 readout
     /// (CPU / memory / temp / power); GPU, network, fans and disks are opt-in.
@@ -292,18 +302,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
     /// the icon sits FLUSH against its value (no drifting gap when the value
     /// changes width) while the part keeps a constant character count, so the
     /// menu-bar item length stays stable — the v0.5 guarantee, preserved.
-    /// v0.16c: right-aligned field padding. Every status field has a
-    /// CONSTANT character count (right-aligned), so the gutter between two
-    /// widgets is the join spacing alone — even distance everywhere — and the
-    /// line never slides left/right when a value changes digit count (the old
-    /// left-aligned fields pushed everything rightward from a widening value).
-    private func rpad(_ s: String, _ w: Int) -> String {
-        s.count >= w ? s : String(repeating: " ", count: w - s.count) + s
+    /// v0.16e: left-aligned field padding — the icon sits FLUSH against its
+    /// value (the v0.9 rule: ownership never ambiguous, no drifting gap).
+    /// The slack of a constant-width field moves to the trailing edge, i.e.
+    /// into the gap BEFORE the next widget instead of between icon and value.
+    private func lpad(_ s: String, _ w: Int) -> String {
+        s.count >= w ? s : s + String(repeating: " ", count: w - s.count)
     }
 
     /// v0.16c: uniform gutter between status-line widgets.
     /// v0.16d: two spaces — the compact line needs less air per join.
     private static let statusGutter = "  "
+
+    /// v0.16e: status-line font. Condensed with TABULAR digits (probed:
+    /// ~25 % narrower than SF Mono, equal advance for 0/1/9) and one step
+    /// smaller, so the line is compact without losing column alignment.
+    /// Falls back to the system monospaced font where the face is missing.
+    static let statusFont: NSFont =
+        NSFont(name: "AvenirNextCondensed-Medium", size: NSFont.systemFontSize - 3)
+        ?? .monospacedSystemFont(ofSize: NSFont.systemFontSize - 3, weight: .regular)
+
+    /// v0.16e: one SF Symbol run for a status part — monochrome, template-
+    /// tinted, the generally accepted small-size icon set (cpu, memorychip,
+    /// display, network, fanblades, thermometer, internaldrive, bolt…).
+    /// Emoji stays as the fallback when a symbol name is unknown.
+    private func statusSymbolRun(_ name: String, fallback: String) -> NSAttributedString {
+        let cfg = NSImage.SymbolConfiguration(pointSize: Self.statusFont.pointSize + 1.5, weight: .medium)
+        if let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(cfg) {
+            img.isTemplate = true
+            let att = NSTextAttachment()
+            att.image = img
+            att.bounds = NSRect(x: 0, y: -1.5, width: img.size.width, height: img.size.height)
+            return NSAttributedString(attachment: att)
+        }
+        return NSAttributedString(string: fallback + " ", attributes: [.font: Self.statusFont])
+    }
 
     /// v0.16: light rolling average for the status line. Each metric keeps a
     /// ring of the last N samples (N = smoothing window / refresh interval)
@@ -354,81 +388,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
         let iv = max(0.2, settings.refreshInterval)
         let cap = settings.statusSmoothSeconds <= 0
             ? 1 : max(1, Int((settings.statusSmoothSeconds / iv).rounded()))
-        func part(for id: String) -> String? {
+        func part(for id: String) -> (sym: String, fallback: String, text: String)? {
             switch id {
             case "cpu":
                 guard let c = s.cpu else { return nil }
                 let v = statusSmoother.value("cpu", c.totalPct, capacity: cap)
-                return "💻" + rpad(String(format: "%d%%", Int(v.rounded())), 4)
+                return ("cpu", "💻", lpad(String(format: "%d%%", Int(v.rounded())), 4))
             case "memory":
                 guard let m = s.mem else { return nil }
                 let v = statusSmoother.value("mem", Double(m.usedBytes), capacity: cap)
-                // v0.16d: 💭 (memory/recollection) replaces 🧠 — the brain
-                // read as "CPU" next to the 💻 CPU part.
-                return "💭" + rpad(Fmt.compactShort(v), 4)
+                return ("memorychip", "💭", lpad(Fmt.compactShort(v), 4))
             case "gpu":
                 guard let g = s.gpu else { return nil }
                 if let u = g.utilPct {
                     let v = statusSmoother.value("gpu", u, capacity: cap)
-                    return "🎮" + rpad(String(format: "%d%%", Int(v.rounded())), 4)
+                    return ("display", "🎮", lpad(String(format: "%d%%", Int(v.rounded())), 4))
                 }
                 let v = statusSmoother.value("gpu.mem", Double(g.inUseBytes), capacity: cap)
-                return "🎮" + rpad(String(format: "%.0fG", v / 1e9), 4)
+                return ("display", "🎮", lpad(String(format: "%.0fG", v / 1e9), 4))
             case "temps":
                 guard let t = s.temp, let v0 = t.cpuMax ?? t.gpuMax else { return nil }
                 let v = statusSmoother.value("temp", v0, capacity: cap)
-                return "🌡" + rpad(String(format: "%d°", Int(v.rounded())), 4)
+                return ("thermometer", "🌡", lpad(String(format: "%d°", Int(v.rounded())), 4))
             case "power":
                 guard let p = s.power, let w0 = p.chipWatts else { return nil }
                 let w = statusSmoother.value("power", w0, capacity: cap)
-                return "⚡" + rpad(String(format: "%.0fW", w), 4)
+                return ("bolt.fill", "⚡", lpad(String(format: "%.0fW", w), 4))
             case "bandwidth":
                 guard let b = s.bw else { return nil }
                 // v0.16: read AND write as a pair, like the card — the old
                 // sum hid the direction (write stays ~0 on most workloads).
-                // v0.16c: two right-aligned constant-width fields with the
-                // slash between them (the dash glyph reads as throughput;
-                // ⇅ read as two stacked arrows) — same rhythm as Disks.
                 let r = statusSmoother.value("bw.r", b.readGBs * 1e9, capacity: cap)
                 let w = statusSmoother.value("bw.w", b.writeGBs * 1e9, capacity: cap)
-                // v0.16d: 4-char integer-mantissa fields (compactShort).
-                return "💨" + rpad(Fmt.compactShort(r), 4) + "/" + rpad(Fmt.compactShort(w), 4)
+                return ("gauge.with.needle", "💨",
+                        lpad(Fmt.compactShort(r), 4) + "/" + lpad(Fmt.compactShort(w), 4))
             case "network":
                 guard let n = s.net else { return nil }
-                // v0.16: globe icon + a simple "R/W" pair (was bare ↓/↑ arrows);
-                // v0.16c: split into two right-aligned fields so the icon hugs
-                // its read value instead of floating away from it.
+                // v0.16: globe + a simple "R/W" pair (was bare ↓/↑ arrows).
                 let r = statusSmoother.value("net.r", n.rxBytesPerSec, capacity: cap)
                 let t = statusSmoother.value("net.t", n.txBytesPerSec, capacity: cap)
-                // v0.16d: 4-char integer-mantissa fields (compactShort).
-                return "🌐" + rpad(Fmt.compactShort(r), 4) + "/" + rpad(Fmt.compactShort(t), 4)
+                return ("network", "🌐",
+                        lpad(Fmt.compactShort(r), 4) + "/" + lpad(Fmt.compactShort(t), 4))
             case "fans":
                 guard let f = s.fans, !f.isEmpty else { return nil }
                 let rpms = f.enumerated().map { i, fan in
                     let v = statusSmoother.value("fan.\(i)", Double(fan.currentRPM), capacity: cap)
-                    return rpad(String(format: "%.0f", v), 4)
+                    return lpad(String(format: "%.0f", v), 4)
                 }
-                return "🌀" + rpms.joined(separator: " ")
+                return ("fanblades", "🌀", rpms.joined(separator: " "))
             case "disks":
                 guard let d = s.disk, let r = d.readRate, let w = d.writeRate else { return nil }
                 // v0.16: "[icon] <free space> <R>/<W>" — free space of the
                 // largest (boot) volume first, then the I/O rates.
-                // v0.16c: three right-aligned constant-width sub-fields, so
-                // the last widget in the chain never stretches the line.
                 let free = d.volumes.max(by: { $0.total < $1.total }).map { Double($0.available) } ?? 0
                 let fv = statusSmoother.value("disk.free", free, capacity: cap)
                 let rv = statusSmoother.value("disk.r", r, capacity: cap)
                 let wv = statusSmoother.value("disk.w", w, capacity: cap)
-                // v0.16d: 4-char integer-mantissa sub-fields (compactShort);
-                // free space loses its decimal (98G, not 97.6G) on purpose.
-                return "💾" + rpad(Fmt.compactShort(fv), 4) + " "
-                    + rpad(Fmt.compactShort(rv), 4) + "/" + rpad(Fmt.compactShort(wv), 4)
+                return ("internaldrive", "💾",
+                        lpad(Fmt.compactShort(fv), 4) + " "
+                        + lpad(Fmt.compactShort(rv), 4) + "/" + lpad(Fmt.compactShort(wv), 4))
             default:
                 return nil
             }
         }
         let parts = widgets.filter(\.menuBar).compactMap { part(for: $0.id) }
-        button.title = parts.isEmpty ? "—" : parts.joined(separator: Self.statusGutter)
+        if parts.isEmpty {
+            button.title = "—"
+            return
+        }
+        // v0.16e: attributed line — SF Symbol attachment, flush value text,
+        // uniform gutter. Constant field widths keep the item length stable.
+        let attrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont]
+        let attr = NSMutableAttributedString()
+        for (i, p) in parts.enumerated() {
+            if i > 0 { attr.append(NSAttributedString(string: Self.statusGutter, attributes: attrs)) }
+            attr.append(statusSymbolRun(p.sym, fallback: p.fallback))
+            attr.append(NSAttributedString(string: p.text, attributes: attrs))
+        }
+        button.attributedTitle = attr
     }
 
     // MARK: actions

@@ -1,9 +1,10 @@
 {
   "appearance": "light",
   "graphAvgPoints": true,
+  "graphPadding": 12.0,
   "graphWindowSeconds": 60.0,
   "refreshInterval": 0.5,
-  "schemaVersion": 9,
+  "schemaVersion": 10,
   "sensors": {
     "cpuTempNamePatterns": [
       "PMU tdie",
@@ -53,6 +54,7 @@
     "tempMaxCelsius": 110,
     "tempMinCelsius": 0
   },
+  "smoothGraphs": true,
   "statusSmoothSeconds": 5,
   "widgets": [
     {

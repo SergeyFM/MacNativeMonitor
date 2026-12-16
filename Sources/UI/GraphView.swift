@@ -128,21 +128,31 @@ final class GraphView: NSView {
     private let secondsPerSample: () -> Double
     /// When the most recent setSeries() arrived — the animation clock (v0.4).
     private var lastTick = Date()
+    /// v0.16l: settings changes (padding, smoothing, averaging, timeframe)
+    /// repaint immediately instead of waiting for the next sampler tick.
+    private var settingsObserver: Any?
 
     // v0.6: the plot's horizontal insets are shared with PerCoreView so the
     // per-core bars line up vertically with the graphs above/below them, and
     // so nothing (chips, labels) is ever drawn past the right edge.
-    static let plotLeftMargin: CGFloat = 36
+    /// v0.16l: optional breathing room around the plot (Settings ▸ General
+    /// "Graph padding", pt) — added to all four plot insets on top of the
+    /// base margins below.
+    static var padding: CGFloat {
+        CGFloat(max(0, min(32, SettingsStore.shared.settings.graphPadding)))
+    }
+    static var plotLeftMargin: CGFloat { 36 + padding }
     /// v0.16j: the plot stops well before the card border — the newest value
     /// (and the "now" head) used to end 6 pt from the edge and read as
     /// touching it.
-    static let plotRightMargin: CGFloat = 24
+    static var plotRightMargin: CGFloat { 24 + padding }
 
     /// The plotting area (excludes the y-axis label gutter and x-axis strip).
     private var plotRect: NSRect {
-        NSRect(x: Self.plotLeftMargin, y: 3,
-               width: bounds.width - Self.plotLeftMargin - Self.plotRightMargin,
-               height: bounds.height - 14 - 3)
+        let p = Self.padding
+        return NSRect(x: Self.plotLeftMargin, y: 3 + p,
+                      width: bounds.width - Self.plotLeftMargin - Self.plotRightMargin,
+                      height: bounds.height - 14 - 3 - 2 * p)
     }
 
     init(fixedMax: Double? = nil,
@@ -191,6 +201,12 @@ final class GraphView: NSView {
                                 // animate a jump for the time it was hidden
             GraphTicker.shared.add(self)
             GraphHoverCoordinator.shared.add(self)
+            if settingsObserver == nil {
+                settingsObserver = NotificationCenter.default.addObserver(
+                    forName: .settingsDidChange, object: nil, queue: .main) { [weak self] _ in
+                    self?.needsDisplay = true
+                }
+            }
         } else {
             GraphTicker.shared.remove(self)
             GraphHoverCoordinator.shared.remove(self)
@@ -343,8 +359,12 @@ final class GraphView: NSView {
         // thread) — the visible stutter. Unclamped, the body simply keeps
         // sliding left until the tick shifts the buffer, at any timeframe.
         let elapsed = Date().timeIntervalSince(lastTick)
-        let frac = min(1.0, max(0.0, elapsed / sps))
-        let fracRaw = max(0.0, min(2.0, elapsed / sps))
+        // v0.16l: "Smooth graphs" OFF = classic stepped rendering — the line
+        // moves only on sampler ticks; no inter-sample scroll, no trend tip,
+        // no newest-segment growth animation.
+        let smooth = SettingsStore.shared.settings.smoothGraphs
+        let frac = smooth ? min(1.0, max(0.0, elapsed / sps)) : 0
+        let fracRaw = smooth ? max(0.0, min(2.0, elapsed / sps)) : 0
 
         func point(_ s: Series, _ i: Int, _ maxV: Double, scroll: CGFloat) -> NSPoint {
             pointV(s, i, s.values[i], maxV, scroll: scroll)
@@ -403,7 +423,7 @@ final class GraphView: NSView {
                 if lastCenter != n - 1 { pts.append(point(s, n - 1, maxV, scroll: scroll)) }
             }
             if !full, pts.count >= 2 {
-                let e = Self.easeOutCubic(min(1.0, frac / 0.6))
+                let e = smooth ? Self.easeOutCubic(min(1.0, frac / 0.6)) : 1.0
                 if e < 1.0 {
                     let a = pts[pts.count - 2], b = pts[pts.count - 1]
                     pts[pts.count - 1] = NSPoint(x: a.x + (b.x - a.x) * CGFloat(e),
@@ -418,10 +438,16 @@ final class GraphView: NSView {
             // replaced by the real value — the curve corrects itself.
             let lastV = s.values[n - 1]
             let slopeV = n >= 2 ? s.values[n - 1] - s.values[n - 2] : 0
-            let tipX: CGFloat = full
-                ? plot.maxX
-                : min(plot.maxX, pts[pts.count - 1].x + dx * CGFloat(frac))
-            let tipV = min(max(0, lastV + slopeV * Double(full ? fracRaw : frac)), maxV)
+            let tipX: CGFloat
+            let tipV: Double
+            if smooth {
+                tipX = full ? plot.maxX
+                            : min(plot.maxX, pts[pts.count - 1].x + dx * CGFloat(frac))
+                tipV = min(max(0, lastV + slopeV * Double(full ? fracRaw : frac)), maxV)
+            } else {
+                tipX = pts[pts.count - 1].x   // head rests on the last sample
+                tipV = lastV
+            }
             pts.append(NSPoint(x: tipX,
                                y: plot.maxY - CGFloat(tipV / maxV) * plot.height))
 

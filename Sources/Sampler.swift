@@ -27,13 +27,14 @@ struct Sample {
 // Rolling history for the graphs. Capacity is derived live from the
 // configured timeframe + refresh interval (v0.4) instead of a fixed count.
 final class History {
-    /// Hard memory cap per series (v0.7): 6 h at the 0.5 s interval needs
-    /// 43 200 samples; beyond the cap the oldest samples are dropped, so a
-    /// 6 h view at very fast intervals shows as much history as fits.
-    static let maxSamples = 45_000
+    /// Hard memory cap per series (v0.7, raised v0.16l): 24 h at the 0.5 s
+    /// interval needs 172 800 samples; beyond the cap the oldest samples are
+    /// dropped, so a 24 h view at very fast intervals shows as much history
+    /// as fits.
+    static let maxSamples = 180_000
     static let maxFans = 8
 
-    /// v0.7: samples RETAINED — derived from the maximum window (6 h), not
+    /// v0.4: samples RETAINED — derived from the maximum window (24 h), not
     /// the currently selected timeframe, so switching timeframes never drops
     /// history and 3 h / 6 h immediately show the stored data. What a graph
     /// DISPLAYS is still limited to the selected timeframe (GraphView).

@@ -13,6 +13,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private var timeframeControl: NSPopUpButton!
     /// v0.16k: bucket-averaging toggle for long timeframes.
     private var graphAvgCheck: NSButton!
+    /// v0.16l: plot padding field + smooth-graphs toggle.
+    private var graphPaddingField: NSTextField!
+    private var smoothGraphsCheck: NSButton!
     /// v0.16: status-bar rolling-average window dropdown.
     private var smoothControl: NSPopUpButton!
     private var widgetChecks: [String: NSButton] = [:]
@@ -147,6 +150,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         avgRow.addArrangedSubview(graphAvgCheck)
         avgRow.addArrangedSubview(hintLabel("bucket-average so 3 h / 6 h lines stay readable"))
         content.addArrangedSubview(avgRow)
+
+        // v0.16l: extra padding around every plot (pt), applied at once.
+        let padRow = NSStackView()
+        padRow.orientation = .horizontal
+        padRow.spacing = 8
+        let padLabel = fieldLabel("Graph padding (pt):")
+        padLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        graphPaddingField = NSTextField(string: "12")
+        graphPaddingField.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        graphPaddingField.target = self
+        graphPaddingField.action = #selector(graphPaddingChanged)
+        padRow.addArrangedSubview(padLabel)
+        padRow.addArrangedSubview(graphPaddingField)
+        padRow.addArrangedSubview(hintLabel("0…32, space around every plot"))
+        content.addArrangedSubview(padRow)
+
+        let smoothRow2 = NSStackView()
+        smoothRow2.orientation = .horizontal
+        smoothRow2.spacing = 8
+        let smoothLabel2 = fieldLabel("Smooth graphs:")
+        smoothLabel2.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        smoothGraphsCheck = NSButton(checkboxWithTitle: "Smooth",
+                                     target: self, action: #selector(smoothGraphsChanged(_:)))
+        smoothRow2.addArrangedSubview(smoothLabel2)
+        smoothRow2.addArrangedSubview(smoothGraphsCheck)
+        smoothRow2.addArrangedSubview(hintLabel("off = stepped curve that moves per tick"))
+        content.addArrangedSubview(smoothRow2)
 
         // --- Widgets ---
         // Each widget gets two checkboxes (v0.3): visible in the main window,
@@ -420,6 +450,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         smoothControl.selectItem(at: smIdx)
         graphAvgCheck.state = s.graphAvgPoints ? .on : .off
+        graphPaddingField.stringValue = String(format: "%g", s.graphPadding)
+        smoothGraphsCheck.state = s.smoothGraphs ? .on : .off
         for (id, check) in widgetChecks {
             check.state = s.widgets.first(where: { $0.id == id })?.visible ?? false ? .on : .off
         }
@@ -779,6 +811,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if on != store.settings.graphAvgPoints {
             store.apply({ $0.graphAvgPoints = on })
             flash(status: on ? "Point averaging on" : "Point averaging off")
+        }
+    }
+
+    @objc private func graphPaddingChanged() {
+        let v = Double(graphPaddingField.stringValue.replacingOccurrences(of: ",", with: "."))
+        guard let v else { return }
+        let clamped = min(max(v, 0), 32)
+        if clamped != store.settings.graphPadding {
+            store.apply({ $0.graphPadding = clamped })
+        }
+    }
+
+    @objc private func smoothGraphsChanged(_ sender: NSButton) {
+        let on = sender.state == .on
+        if on != store.settings.smoothGraphs {
+            store.apply({ $0.smoothGraphs = on })
+            flash(status: on ? "Smooth graphs on" : "Smooth graphs off")
         }
     }
 

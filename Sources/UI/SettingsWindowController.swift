@@ -16,6 +16,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// v0.16l: plot padding field + smooth-graphs toggle.
     private var graphPaddingField: NSTextField!
     private var smoothGraphsCheck: NSButton!
+    private var headDotCheck: NSButton!
     /// v0.16: status-bar rolling-average window dropdown.
     private var smoothControl: NSPopUpButton!
     private var widgetChecks: [String: NSButton] = [:]
@@ -177,6 +178,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         smoothRow2.addArrangedSubview(smoothGraphsCheck)
         smoothRow2.addArrangedSubview(hintLabel("off = stepped curve that moves per tick"))
         content.addArrangedSubview(smoothRow2)
+
+        // v0.16r: bold dot at the newest actual sample.
+        let dotRow = NSStackView()
+        dotRow.orientation = .horizontal
+        dotRow.spacing = 8
+        let dotLabel = fieldLabel("Last-value dots:")
+        dotLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        headDotCheck = NSButton(checkboxWithTitle: "Show dot",
+                                target: self, action: #selector(headDotsChanged(_:)))
+        dotRow.addArrangedSubview(dotLabel)
+        dotRow.addArrangedSubview(headDotCheck)
+        dotRow.addArrangedSubview(hintLabel("bold dot marks the newest actual value"))
+        content.addArrangedSubview(dotRow)
 
         // --- Widgets ---
         // Each widget gets two checkboxes (v0.3): visible in the main window,
@@ -452,6 +466,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         graphAvgCheck.state = s.graphAvgPoints ? .on : .off
         graphPaddingField.stringValue = String(format: "%g", s.graphPadding)
         smoothGraphsCheck.state = s.smoothGraphs ? .on : .off
+        headDotCheck.state = s.showHeadDots ? .on : .off
         for (id, check) in widgetChecks {
             check.state = s.widgets.first(where: { $0.id == id })?.visible ?? false ? .on : .off
         }
@@ -828,6 +843,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if on != store.settings.smoothGraphs {
             store.apply({ $0.smoothGraphs = on })
             flash(status: on ? "Smooth graphs on" : "Smooth graphs off")
+        }
+    }
+
+    @objc private func headDotsChanged(_ sender: NSButton) {
+        let on = sender.state == .on
+        if on != store.settings.showHeadDots {
+            store.apply({ $0.showHeadDots = on })
+            flash(status: on ? "Last-value dots on" : "Last-value dots off")
         }
     }
 

@@ -227,7 +227,7 @@ struct MonitorSettings: Codable, Equatable {
     /// v0.10 (5): per-widget `desc` field — read tolerantly, so files from
     /// older versions load unchanged and gain catalog-default descriptions.
     /// v0.16d (8): per-widget `brief` field (one-line description).
-    static let currentSchemaVersion = 10  // v0.16l: graph padding + smooth toggle, 15 s/12 h/24 h
+    static let currentSchemaVersion = 11  // v0.16r: last-value head dots
 
     var schemaVersion = MonitorSettings.currentSchemaVersion
     /// v0.15 (user rule): the built-in defaults mirror the maintainer's live
@@ -254,6 +254,10 @@ struct MonitorSettings: Codable, Equatable {
     /// line keeps moving and extrapolates its newest segment); off renders
     /// the classic stepped curve that moves only on sampler ticks.
     var smoothGraphs = true
+    /// v0.16r: bold dot at the newest ACTUAL sample. The line's head eases
+    /// toward it over ~1.5 ticks, so the marker shows where the value really
+    /// landed while the curve catches up.
+    var showHeadDots = true
     var sensors = SensorConfig()
     var widgets = WidgetCatalog.defaultWidgets()
     /// v0.3: main window content size, persisted across launches.
@@ -276,7 +280,7 @@ struct MonitorSettings: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case schemaVersion, appearance, refreshInterval, graphWindowSeconds
         case statusSmoothSeconds
-        case graphAvgPoints, graphPadding, smoothGraphs
+        case graphAvgPoints, graphPadding, smoothGraphs, showHeadDots
         case sensors, widgets
         case windowWidth, windowHeight
     }
@@ -310,6 +314,7 @@ struct MonitorSettings: Codable, Equatable {
         graphAvgPoints = try c.decodeIfPresent(Bool.self, forKey: .graphAvgPoints) ?? true
         graphPadding = try c.decodeIfPresent(Double.self, forKey: .graphPadding) ?? 40
         smoothGraphs = try c.decodeIfPresent(Bool.self, forKey: .smoothGraphs) ?? true
+        showHeadDots = try c.decodeIfPresent(Bool.self, forKey: .showHeadDots) ?? true
         sensors = try c.decodeIfPresent(SensorConfig.self, forKey: .sensors) ?? SensorConfig()
         widgets = try c.decodeIfPresent([WidgetConfig].self, forKey: .widgets) ?? WidgetCatalog.defaultWidgets()
         windowWidth = try c.decodeIfPresent(Double.self, forKey: .windowWidth) ?? 1144

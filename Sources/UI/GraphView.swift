@@ -138,6 +138,15 @@ final class GraphView: NSView {
     /// at the REAL sampler rate, not the configured one, so late/early ticks
     /// keep the scroll continuous instead of snapping back.
     private var tickPeriod: Double = 0
+    /// v0.16r: per-series head easing. When a new sample disagrees with the
+    /// trend the tip predicted, the head eases from the predicted value to the
+    /// real one over ~80 % of a tick instead of snapping: `headFrom` = the tip
+    /// value at the last draw, `headTo` = the new sample, `headShown` = the
+    /// tip value currently on screen (fed back as the next `from`).
+    private var headFrom: [Double] = []
+    private var headTo: [Double] = []
+    private var headStart: [Date] = []
+    private var headShown: [Double] = []
     /// v0.16l: settings changes (padding, smoothing, averaging, timeframe)
     /// repaint immediately instead of waiting for the next sampler tick.
     private var settingsObserver: Any?
@@ -214,6 +223,19 @@ final class GraphView: NSView {
         // which snapped the line back on the next on-time tick.
         let now = Date()
         let elapsed = now.timeIntervalSince(lastTick)
+        // v0.16r: start the head easing for every series: `from` = the tip
+        // value shown at the last draw, `to` = the new sample.
+        for (si, s) in series.enumerated() {
+            guard let nv = s.values.last else { continue }
+            if headShown.count <= si {
+                headFrom.append(nv); headTo.append(nv)
+                headStart.append(now); headShown.append(nv)
+            } else {
+                headFrom[si] = headShown[si]
+                headTo[si] = nv
+                headStart[si] = now
+            }
+        }
         let configured = max(0.05, secondsPerSample())
         let period = max(0.05, tickPeriod > 0 ? tickPeriod : configured)
         if elapsed >= period * 0.9 {
@@ -425,8 +447,12 @@ final class GraphView: NSView {
         let phase = smooth ? min(1.05, max(0.0, elapsed / period)) : 0
         if TraceEnv.on && Date().timeIntervalSince(TraceEnv.last) > 0.5 {
             TraceEnv.last = Date()
+            var extra = ""
+            if headFrom.count > 0 {
+                extra = " from=\(String(format: "%.1f", headFrom[0])) to=\(String(format: "%.1f", headTo[0])) shown=\(String(format: "%.1f", headShown[0])) age=\(String(format: "%.2f", Date().timeIntervalSince(headStart[0])))"
+            }
             FileHandle.standardError.write(
-                "trace view=\(ObjectIdentifier(self).hashValue % 1000) n=\(series.count) tickPeriod=\(String(format: "%.3f", tickPeriod)) elapsed=\(String(format: "%.3f", elapsed)) phase=\(String(format: "%.3f", phase))\n".data(using: .utf8)!)
+                "trace view=\(ObjectIdentifier(self).hashValue % 1000) n=\(series.count) tickPeriod=\(String(format: "%.3f", tickPeriod)) elapsed=\(String(format: "%.3f", elapsed)) phase=\(String(format: "%.3f", phase))\(extra)\n".data(using: .utf8)!)
         }
 
         func point(_ s: Series, _ i: Int, _ maxV: Double, scroll: CGFloat) -> NSPoint {
@@ -452,6 +478,20 @@ final class GraphView: NSView {
             let full = n >= cap
             // v0.16q: the scroll IS the phase once the buffer is full.
             let scroll = full ? CGFloat(phase) * dx : 0
+
+            // v0.16r: the head value on screen. k = 1 once the ease finished
+            // (≈1.5 ticks, so the correction visibly lingers), meaning a
+            // sample that agrees with the trend animates nothing while a big
+            // disagreement glides; each tick re-anchors `from` to the value
+            // currently shown, so consecutive corrections chain smoothly.
+            let dur = max(0.2, period * 1.5)
+            let k = (smooth && headStart.count > si)
+                ? Self.easeOutCubic(min(1.0, max(0.0,
+                    Date().timeIntervalSince(headStart[si]) / dur)))
+                : 1.0
+            let headV = (smooth && headFrom.count > si)
+                ? headFrom[si] + (headTo[si] - headFrom[si]) * k
+                : s.values[n - 1]
 
             // Points to draw; while filling, the newest point animates from
             // the previous point's position into place (grows over the first
@@ -491,6 +531,13 @@ final class GraphView: NSView {
             // collapsing the newest point onto the previous one at every
             // tick was the fill-phase jump back.
 
+            // v0.16r: while the head eases, the newest sample's point sits at
+            // the eased value — the correction becomes a short glide.
+            if k < 1.0, !pts.isEmpty {
+                let hy = plot.maxY - CGFloat(min(max(0, headV), maxV) / maxV) * plot.height
+                pts[pts.count - 1].y = hy
+            }
+
             // v0.16j: the line never waits for the next sample. The newest
             // segment is extended along its OWN trend out to the plot's right
             // edge ("now"), so the head keeps advancing between ticks at every
@@ -504,10 +551,12 @@ final class GraphView: NSView {
                 // The tip rides s = (n−1) + phase: while filling it slides
                 // from the previous sample toward the next position; once
                 // the buffer is full the scroll cancels it and the tip rests
-                // pinned at head.maxX ("now").
+                // pinned at head.maxX ("now"). Its value eases from the
+                // predicted head to the real sample (v0.16r).
                 tipX = min(head.maxX,
                            plot.minX + CGFloat(Double(n - 1) + phase) * dx - scroll)
-                tipV = min(max(0, lastV + slopeV * phase), maxV)
+                tipV = min(max(0, headV + slopeV * phase), maxV)
+                if headShown.count > si { headShown[si] = tipV }
             } else {
                 tipX = pts[pts.count - 1].x   // head rests on the last sample
                 tipV = lastV
@@ -540,6 +589,21 @@ final class GraphView: NSView {
             let last = pts[pts.count - 1]
             s.color.setFill()
             NSBezierPath(ovalIn: NSRect(x: last.x - 2, y: last.y - 2, width: 4, height: 4)).fill()
+
+            // v0.16r: BOLD target dot at the true newest sample (white halo +
+            // solid core). It lands the instant the sample does; the line's
+            // head eases toward it over the tick, so a value that disagrees
+            // with the trend reads as the curve catching up to the marker
+            // instead of the line teleporting. Settings → "Last-value dots".
+            if SettingsStore.shared.settings.showHeadDots {
+                let tx = plot.minX + CGFloat(n - 1) * dx - scroll
+                let ty = plot.maxY
+                    - CGFloat(min(max(0, s.values[n - 1]), maxV) / maxV) * plot.height
+                NSColor(calibratedWhite: 1.0, alpha: 0.9).setFill()
+                NSBezierPath(ovalIn: NSRect(x: tx - 4.25, y: ty - 4.25, width: 8.5, height: 8.5)).fill()
+                s.color.setFill()
+                NSBezierPath(ovalIn: NSRect(x: tx - 3, y: ty - 3, width: 6, height: 6)).fill()
+            }
         }
 
         NSGraphicsContext.current?.restoreGraphicsState()

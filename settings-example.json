@@ -55,6 +55,7 @@
     "tempMinCelsius" : 0
   },
   "smoothGraphs" : true,
+  "showHeadDots" : true,
   "statusSmoothSeconds" : 5,
   "widgets" : [
     {

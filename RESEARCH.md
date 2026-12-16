@@ -249,6 +249,17 @@ findings that settled the design:
   tick moves s by (1 − phase) ≤ 0.1 samples in either direction. Pixel
   check: tip x monotonic 113→158 while filling; body shifts +2…+8 px left
   only (never right) once full.
+- **Catch-up, not teleport (v0.16r)**: the last jump was the VALUE, not the
+  position — the tip snapped from the trend-predicted value to the real
+  sample. Now each series keeps `headFrom` (the tip value at the last draw),
+  `headTo` (the new sample) and `headShown` (what is on screen, fed back as
+  the next `from`); the head eases `from → to` with easeOutCubic over
+  1.5 × period, and the newest point is drawn at the eased value while k < 1.
+  A sample that agrees with the trend animates nothing (from ≈ to); a big
+  disagreement glides, and because every tick re-anchors `from` to the value
+  currently shown, consecutive corrections chain instead of stacking snaps.
+  A bold white-halo dot at the true sample (Settings → "Last-value dots")
+  shows where the value really landed while the curve catches up.
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

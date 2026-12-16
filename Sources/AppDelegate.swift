@@ -466,7 +466,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
                 let v = statusSmoother.value("temp", v0, capacity: cap)
                 return ("thermometer", "🌡", lpad(String(format: "%d°", Int(v.rounded())), 4))
             case "power":
-                guard let p = s.power, let w0 = p.chipWatts else { return nil }
+                guard let p = s.power else { return nil }
+                // v0.16h: the status line shows the SAME headline as the
+                // POWER card — SMC PDTR wall Total first, chip rail only as
+                // fallback. It used to lead with the chip aggregate, so the
+                // two surfaces disagreed on every tick (62 W vs 101 W).
+                guard let w0 = p.dcInWatts ?? p.chipWatts else { return nil }
                 let w = statusSmoother.value("power", w0, capacity: cap)
                 return ("bolt.fill", "⚡", lpad(String(format: "%.0fW", w), 4))
             case "bandwidth":

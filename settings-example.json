@@ -2,7 +2,7 @@
   "appearance" : "light",
   "graphWindowSeconds" : 60,
   "refreshInterval" : 0.5,
-  "schemaVersion" : 6,
+  "schemaVersion" : 8,
   "sensors" : {
     "cpuTempNamePatterns" : [
       "PMU tdie",
@@ -52,8 +52,10 @@
     "tempMaxCelsius" : 110,
     "tempMinCelsius" : 0
   },
+  "statusSmoothSeconds" : 5,
   "widgets" : [
     {
+      "brief" : "Chip, cores, macOS, RAM, uptime.",
       "desc" : "Chip, core count, macOS version, RAM, uptime and thermal state.",
       "id" : "system",
       "menuBar" : false,
@@ -61,6 +63,7 @@
       "visible" : true
     },
     {
+      "brief" : "Watts: chip, CPU\/GPU rails, wall.",
       "desc" : "Power draw in watts: chip total, CPU\/GPU rails and wall input.",
       "id" : "power",
       "menuBar" : true,
@@ -68,6 +71,7 @@
       "visible" : true
     },
     {
+      "brief" : "CPU load, per-core activity.",
       "desc" : "Overall CPU load, per-core activity and load history.",
       "id" : "cpu",
       "menuBar" : true,
@@ -75,6 +79,7 @@
       "visible" : true
     },
     {
+      "brief" : "GPU utilization and video memory.",
       "desc" : "GPU utilization and video memory in use \/ allocated.",
       "id" : "gpu",
       "menuBar" : true,
@@ -82,13 +87,7 @@
       "visible" : true
     },
     {
-      "desc" : "Network receive\/transmit rates and totals since launch.",
-      "id" : "network",
-      "menuBar" : false,
-      "title" : "Network",
-      "visible" : true
-    },
-    {
+      "brief" : "CPU and GPU die temperatures.",
       "desc" : "CPU and GPU die temperatures from thermal sensors.",
       "id" : "temps",
       "menuBar" : true,
@@ -96,6 +95,7 @@
       "visible" : true
     },
     {
+      "brief" : "Fan speeds in RPM.",
       "desc" : "Fan speeds in RPM read from the SMC.",
       "id" : "fans",
       "menuBar" : true,
@@ -103,6 +103,15 @@
       "visible" : true
     },
     {
+      "brief" : "Network receive\/transmit rates.",
+      "desc" : "Network receive\/transmit rates and totals since launch.",
+      "id" : "network",
+      "menuBar" : false,
+      "title" : "Network",
+      "visible" : true
+    },
+    {
+      "brief" : "RAM used, compressed, swap, pressure.",
       "desc" : "RAM used, wired, compressed, swap and memory pressure.",
       "id" : "memory",
       "menuBar" : true,
@@ -110,20 +119,23 @@
       "visible" : true
     },
     {
+      "brief" : "DRAM read\/write traffic in GB\/s.",
       "desc" : "DRAM read\/write traffic (memory bandwidth) in GB\/s.",
       "id" : "bandwidth",
-      "menuBar" : false,
+      "menuBar" : true,
       "title" : "Memory Bandwidth",
       "visible" : true
     },
     {
+      "brief" : "Disk space and read\/write rates.",
       "desc" : "Disk space used, read\/write I\/O rates and SSD temperature.",
       "id" : "disks",
-      "menuBar" : false,
+      "menuBar" : true,
       "title" : "Disks",
       "visible" : true
     },
     {
+      "brief" : "Top processes by CPU and memory.",
       "desc" : "Top processes by CPU and memory usage.",
       "id" : "processes",
       "menuBar" : false,
@@ -131,6 +143,7 @@
       "visible" : true
     },
     {
+      "brief" : "ECC status and memory-error counts.",
       "desc" : "ECC status and memory-error counters: the platform ECC report plus corrected\/uncorrectable memory errors seen in the unified log.",
       "id" : "memerr",
       "menuBar" : false,
@@ -138,6 +151,7 @@
       "visible" : true
     },
     {
+      "brief" : "Unified-log errors and faults.",
       "desc" : "macOS unified-log health: error and fault counts in the last 60 s, cumulative totals and the newest message.",
       "id" : "syserr",
       "menuBar" : false,

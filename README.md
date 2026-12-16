@@ -25,7 +25,7 @@ flows — sampled every second, drawn as live graphs, and exportable as a single
 settings file. Everything works without sudo because every metric comes from a
 sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 
-## Features (v0.16)
+## Features (v0.16.0)
 
 | Section | Data | Source API (sudoless) |
 |---|---|---|
@@ -43,89 +43,49 @@ sudoless API (see [RESEARCH.md](RESEARCH.md) for the exact recipe of each one).
 | Memory Errors | **macOS memory-error ledger** (`memory_errors.db`: correctable/uncorrected counts) + unified-log memory-error entries | `sudo sqlite3 /private/var/db/mmaintenanced/memory_errors.db`, `system_profiler SPMemoryDataType` |
 | System Errors | unified-log **E/F counts** (60 s window + totals), newest message, and a **filterable error-list window** (source + timeframe filters, hover-tipped columns, expandable rows, per-row web search) | `log show` in incremental slices |
 
-What's new in v0.12–v0.14:
+What's new in v0.16:
 
-- **CPU P/E cluster grouping + live frequencies** — per-core bars are split
-  into Efficiency/Performance clusters, and a frequency chart plots the
-  cluster clocks (MHz) next to the GPU's, derived from IOReport Core Perf
-  States residency × the SoC's `voltage-states*` DVFS tables (validated
-  against `macmon`). The DVFS table keys are configurable per Mac in
-  Settings ▸ Sensor model (schema 6).
-- **GPU frequency graph in absolute MHz** — the GPU value row leads with the
-  clock ("GPU 1338 MHz (97%)", utilization % included), and the chart plots
-  the raw clock curve (MHz, axis pinned to the DVFS table's max state)
-  instead of a percentage series.
-- **Disks: one labeled row per volume** — every mounted volume gets a
-  named row (name · used/total · % + capacity bar); the boot volume's bar
-  still splits into its APFS container contents. Chart captions across the
-  window explain what each graph plots.
-- **Adaptive graph heights** — graphs grow/shrink to fill the window
-  (within 60–140 pt), so both columns end flush with the window bottom
-  instead of leaving dead space; the scroller takes over only when the
-  caps run out.
-- **RAM in GiB** — a "64 GB" Mac now reads 64 GB (64 GiB = 68.7 decimal GB
-  used to round to "69"); memory rows and GPU memory use the binary unit,
-  disk volumes keep decimal GB.
-- **Fixes** — the right column no longer "jumps": the stretch surplus that
-  used to inflate the first card of the shorter column now lands in an
-  invisible bottom filler (and, better, in the graphs themselves).
-- **GPU clock graph without a twin percentage series (v0.14)** — the GPU
-  chart plots the raw MHz curve with its axis pinned to the DVFS table's
-  maximum state, so idle and boost clocks stay comparable across timeframes;
-  the utilization percentage stays in the value row ("GPU 1338 MHz (98%)").
-- **Compact header with the version in it (v0.14)** — a single-line
-  `.unifiedCompact` toolbar and the build version appended to the window
-  title ("Mac Native Monitor v0.14.0"), read from the bundle so it cannot
-  drift from Info.plist.
-- **Self-contained README.html + one-file release archive (v0.14)** — the
-  HTML document embeds its screenshots as base64 (one file, renders
-  anywhere), and every release ships as a single clean zip holding exactly
-  the app, README.html, RELEASENOTES.md, settings-example.json and SOURCE.md
-  — no macOS metadata files inside.
+- **Status line rebuilt end to end** — the menu-bar readout is now the same
+  data contract as the cards:
+  - *Disks* leads with the boot volume's free space, then read/write rates;
+    *Network* is a globe plus a simple `R/W` pair; *Memory Bandwidth* is a
+    read/write pair instead of a summed total (the sum hid the direction).
+  - Every value passes a rolling-average ring (Settings ▸ General ▸ Status
+    smoothing, 0–30 s, schema 7), so single-sample spikes stop flickering
+    the menu bar.
+  - *Power* shows the same headline as the POWER card — SMC `PDTR` wall
+    total, chip rails as fallback — so the two surfaces agree on every
+    tick (they used to show different numbers: chip vs wall).
+- **Brief description per indicator** (schema 8) — each of the 13 widgets
+  carries a one-line `brief` plus a long `desc`; the brief is the gray label
+  on every Settings row and the hover tooltip in the main window. The ⓘ
+  button edits both in a rebuilt sheet (3-line description box).
+- **Monochrome SF Symbols + a condensed tabular-numeral font** — the emoji
+  set was replaced by the generally accepted menu-bar icon set (`bolt.fill`,
+  `cpu`, `display`, `thermometer`, `fanblades`, `network`, `memorychip`,
+  `gauge.with.needle`, `internaldrive`), template-tinted like the rest of
+  the menu bar, in AvenirNextCondensed-Medium (tabular digits, ~25 %
+  narrower than the monospaced system face). The line fell 806 → 434 px;
+  fields stay constant-width and icons sit flush against their values, so
+  nothing slides when a value changes digit count.
+- **Vertical centering, measured per symbol** — each SF Symbol's ink box is
+  measured at runtime and offset so the symbol's center lands on the
+  digits' midline; the text is lifted with a per-run `baselineOffset`.
+- **Dock-tile reopen** — clicking the Dock tile with the window closed
+  brings the window back (it used to activate windowless).
 
-What's new in v0.15:
+What's new in v0.15 (condensed — full notes in
+[RELEASENOTES.md](RELEASENOTES.md) history):
 
-- **Memory Errors & System Errors widgets** — two new indicators:
-  - *Memory Errors* reports what the platform actually exposes. The ECC
-    research probed SMC, IORegistry, IOReport, `sysctl`, `nvram` and
-    `system_profiler`: on Apple Silicon (M2 Ultra) **no ECC error counters
-    exist** — the "AMC Stats" `DCS RAS`/`DCS CAS` channels turn out to be
-    DRAM row/column *command* counters (tens of thousands per second at
-    idle), and the only ECC-named surface is the platform's
-    `l2-ecc-correctable-panic` boot flag (L2 cache, not DRAM). What other
-    projects do read is macOS's private **memory-error ledger**:
-    `voltry-mac` queries `/private/var/db/mmaintenanced/memory_errors.db`
-    (table `ecc_errors_v2`: addr/row/column/bank/count/correctable) through
-    `sudo -u _mmaintenanced sqlite3`. The app adopts the same recipe —
-    `sudo -n` + `sqlite3 -readonly -json`, degrading to the platform report
-    when the db is unreachable — so the card reads
-    `macOS memory error log: 0 corrected · 0 uncorrected errors` on a clean
-    machine; Intel Macs, whose `SPMemoryDataType` carries per-module ECC
-    error tables, get corrected/uncorrected counts from that report too.
-  - *System Errors* shows macOS unified-log health: error (`messageType 16`)
-    and fault (`17`) counts in a 60 s window, totals including a 15-minute
-    pre-roll, and the newest message. The scanner reads `log show` in 15 s
-    slices (a full 24 h scan is 1.6 M entries and times out), the first scan
-    runs synchronously at launch, and the 60 s window weights each slice by
-    its overlap so the pre-roll never lands wholly inside the window. The
-    little list button next to the card title opens the **error-list
-    window**: a live table of the retained entries (Time / Level / Process /
-    Message) with a source filter — "All" plus every process seen in the
-    ring, sorted by count; the selection survives rescan count changes —
-    and a **timeframe filter** (last 10 min / hour / 24 h / all). Every
-    column header carries a hover bubble explaining it (what `E` and `F`
-    mean in Level, and so on); clicking a row expands its message to full
-    width over multiple lines; the globe button at the right of each row
-    opens the message as a Google search in the default browser.
-- **`host_statistics64` count fix** — the app passed the SDK struct stride
-  (104 `integer_t`) as the host_statistics64 buffer count; the kernel
-  expects `HOST_VM_INFO64_COUNT` (62) and warned *every tick* ("count is
-  larger than expected … likely a bug in MacNativeMonitor"). The System
-  Errors widget was literally counting its own bug — now fixed.
-- **Built-in defaults mirror the maintainer's live configuration** —
-  appearance, refresh interval, graph window, window size, widget order and
-  status-bar flags now compile in from his `settings.json` (re-synced at
-  every release), and the new widgets append to the catalog for everyone.
+- **Memory Errors & System Errors widgets** — the macOS memory-error ledger
+  (`memory_errors.db`: correctable/uncorrected) plus an incremental
+  unified-log scanner (E/F counts, 60 s overlap-weighted window) with a
+  filterable error-list window (source + timeframe filters, hover-tipped
+  columns, expandable rows, per-row web search).
+- **`host_statistics64` count fix** — the kernel was warned every tick about
+  the SDK struct stride; the System Errors widget was counting its own bug.
+- **Built-in defaults mirror the maintainer's live configuration**,
+  re-synced at every release.
 
 ![Settings window](screenshots/settings.png)
 
@@ -157,13 +117,16 @@ window, a right click shows a small Settings… / About / Quit menu. Every
 indicator enabled under Settings ▸ Widgets contributes one fixed-width
 icon+value part to that item; rate parts read as `R/W` pairs (v0.16) and a
 rolling-average window (Settings ▸ General ▸ Status smoothing) smooths every
-value so single-sample spikes stop flickering the menu bar. Since v0.16e the
-parts are monochrome **SF Symbols** (`bolt.fill`, `cpu`, `display`,
-`thermometer`, `fanblades`, `network`, `memorychip`, `gauge.with.needle`,
-`internaldrive` — the generally accepted small-size icon set) in a condensed
-tabular-numeral font, the icon sits flush against its value and widgets join
-with a uniform gutter, so the line is compact, evenly spaced and never
-slides when a value changes digit count.
+value so single-sample spikes stop flickering the menu bar. The power part is
+the POWER card's headline (SMC `PDTR` wall total), so menu bar and card never
+disagree. Since v0.16e the parts are monochrome **SF Symbols** (`bolt.fill`,
+`cpu`, `display`, `thermometer`, `fanblades`, `network`, `memorychip`,
+`gauge.with.needle`, `internaldrive` — the generally accepted small-size icon
+set) in a condensed tabular-numeral font; each symbol's ink box is measured
+and offset so it centers on the digits' midline, the icon sits flush against
+its value, widgets join with a uniform gutter, and the text rides the bar's
+vertical middle — compact, evenly spaced, and never sliding when a value
+changes digit count.
 Configuration lives in
 `~/Library/Application Support/MacNativeMonitor/settings.json` and can be
 exported/imported as a single JSON file (Settings ▸ Export…/Import…). The file
@@ -227,6 +190,8 @@ model can be shipped to another.
 - [x] v0.16c — status-line polish: even inter-widget gutters, constant-width right-aligned fields (the line no longer slides when a value changes digit count), 🧠 Memory + 💨 Bandwidth icons, smaller menu-bar font
 - [x] v0.16d — brief description per indicator (gray label on the Settings row, hover tooltip in the main window; ⓘ edits brief + long description, schema 8); compact status line (2-space gutter, 4-char integer-mantissa fields, ~15 % narrower); 💭 replaces the Memory brain icon
 - [x] v0.16e — status line on monochrome SF Symbols with a condensed tabular-numeral font (line 434 px, icon flush against values); Dock-tile reopen brings the window back; ⓘ sheet rebuilt (3-line description box + brief field)
+- [x] v0.16f/g — status-line vertical centering: per-run `baselineOffset` lifts the text to the bar's middle; every SF Symbol's ink box is measured at runtime and offset so the symbol's center lands on the digits' midline (the drive glyph used to ride low)
+- [x] v0.16h — status-bar power shows the POWER card headline (SMC `PDTR` wall total, chip rails as fallback) — the two surfaces agree on every tick
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

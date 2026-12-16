@@ -1,79 +1,53 @@
-# v0.15.0 — Memory Errors & System Errors widgets, log-scan sampler
+# v0.16.0 — the status line becomes a real instrument
 
-**v0.15.0** — two new indicators: *Memory Errors* (what the platform really
-exposes about ECC and memory faults) and *System Errors* (unified-log
-health), plus a `host_statistics64` count fix and built-in defaults that
-mirror the maintainer's live configuration.
+**v0.16.0** — eight rounds of menu-bar rework (v0.16 → v0.16h): the same data
+contract as the cards, monochrome SF Symbols in a condensed tabular-numeral
+font, per-symbol vertical centering, brief descriptions per indicator, and a
+power readout that finally agrees with the POWER card.
 
-![Error cards](https://raw.githubusercontent.com/SergeyFM/MacNativeMonitor/main/screenshots/main-window-errors.png)
-![Settings — 13 indicator rows](https://raw.githubusercontent.com/SergeyFM/MacNativeMonitor/main/screenshots/settings.png)
+![Menu-bar status item](https://raw.githubusercontent.com/SergeyFM/MacNativeMonitor/main/screenshots/menubar-item.png)
 
-## What's new in v0.15.0
+## What's new in v0.16.0
 
-### Memory Errors widget — the ECC research
-- Surfaces probed on M2 Ultra (mac14,14): **SMC** (no ECC keys among
-  `ECC0/ECC1/EC0/EC1/MEME/…`), **IORegistry** (only the platform boot flag
-  `l2-ecc-correctable-panic` — L2 cache, not DRAM), **IOReport** (the
-  "AMC Stats" `DCS RAS`/`DCS CAS` channels delta at tens of thousands per
-  second at idle: they are DRAM row/column *command* counters, not errors),
-  `sysctl`, `nvram` and `system_profiler SPMemoryDataType` (type +
-  manufacturer only). Verdict: **Apple Silicon exposes no ECC error
-  counters**.
-- The card therefore reports what exists instead of a fake zero. What other
-  projects read is macOS's private **memory-error ledger**: `voltry-mac`
-  queries `/private/var/db/mmaintenanced/memory_errors.db` (table
-  `ecc_errors_v2`) through `sudo -u _mmaintenanced sqlite3`. The app
-  adopts the same recipe — `sudo -n` + `sqlite3 -readonly -json`, falling
-  back to the platform report when the db is unreachable — so on a clean
-  machine it reads `macOS memory error log: 0 corrected · 0 uncorrected
-  errors`, plus a memory-error counter from the unified log.
-- On Intel Macs, whose `SPMemoryDataType` carries per-module ECC error
-  tables, the sampler parses them and shows corrected / uncorrected counts.
+### Status line — same contract as the cards
+- **Disks** leads with the boot volume's free space, then read/write rates;
+  **Network** is a globe plus a simple `R/W` pair; **Memory Bandwidth** is a
+  read/write pair instead of a summed total (the sum hid the direction).
+- **Rolling-average smoothing** (Settings ▸ General ▸ Status smoothing,
+  0–30 s, schema 7): every menu-bar value passes a ring of the last N
+  samples, so single-sample spikes stop flickering the line.
+- **Power = the POWER card headline** (v0.16h): SMC `PDTR` wall total first,
+  chip rails as fallback. The status part used to lead with the IOReport
+  chip aggregate, so the menu bar read ~62 W while the card read ~101 W on
+  the same tick; both surfaces now agree (verified at idle: 20 W vs 19.7 W).
 
-### System Errors widget — unified-log health
-- Error entries carry `messageType 16` (level "E"), faults `17` (level "F")
-  — verified by a 24 h census (1.62 M E / 12.8 K F entries).
-- A full 24 h scan times out, so `Sources/Modules/Errors.swift` scans
-  **incrementally**: `log show` over 15 s slices, a synchronous first scan
-  with a 15-minute pre-roll at launch, and a 60 s window that weights each
-  slice by its overlap with the window (the pre-roll never lands wholly
-  inside it).
-- Rows: `Errors 60 s: N · Faults 60 s: M`, the newest message, and totals
-  including the pre-roll.
-- The little list button next to the card title opens the **error-list
-  window**: a live table of the retained entries (30 000-entry ring; Time /
-  Level / Process / Message) with a **source filter** — "All" plus every
-  process seen in the ring, sorted by count. The filter selection survives
-  the per-scan count changes (matched by process, not by title).
-- **Timeframe filter** next to it — last 10 min / last hour / last 24 h /
-  all — because a 10-minute cut on this machine is ~13 K of the ~28 K
-  retained entries at idle noise levels.
-- **Hover bubbles on every column header**: what Time is, what Level means
-  (`E` = error, `messageType 16`; `F` = fault, `17` — a kernel-level
-  failure), what Process is, and that Message expands on click. AppKit's
-  `NSTableHeaderCell` has no tooltip property, so the header view swaps its
-  own tooltip per hovered column.
-- **Click a row to expand its message** over multiple lines (the ring keeps
-  full text; only the table truncates), click again to collapse.
-- **Globe button at the right of every row** opens that message as a Google
-  search in the default browser — for "what does this error even mean"
-  without leaving the table.
+### Compact, stable, centered
+- Constant-width right-aligned fields + one uniform gutter: the line no
+  longer slides left/right when a value changes digit count.
+- **Monochrome SF Symbols** — `bolt.fill`, `cpu`, `display`, `thermometer`,
+  `fanblades`, `network`, `memorychip`, `gauge.with.needle`, `internaldrive`
+  (the accepted small-size menu-bar set), template-tinted like the rest of
+  the bar; emoji kept as per-widget fallback.
+- **AvenirNextCondensed-Medium** — tabular digits (0/1/9 equal advance),
+  ~25 % narrower than the monospaced system face. Line width 806 → 434 px.
+- **Per-symbol vertical centering** (v0.16f/g): each symbol's alpha bounding
+  box is measured at runtime and offset so its ink center lands on the
+  digits' midline; the text rides the bar's middle via a per-run
+  `baselineOffset`. The status-button cell pins the baseline, so these two
+  attributes are the only levers — verified by dark-pixel band probes.
+- **Dock-tile reopen** — clicking the Dock tile with the window closed
+  brings the window back.
 
-### host_statistics64 count fix
-- The memory sampler passed the SDK struct stride (104 `integer_t`) as the
-  `host_statistics64` buffer count; the kernel expects
-  `HOST_VM_INFO64_COUNT` (62 on macOS 26) and logged an E-level warning
-  **every tick** — "count is larger than expected … likely a bug in
-  MacNativeMonitor". The System Errors widget was counting its own bug;
-  the count is now 62 and the spam is gone.
+### Brief descriptions (schema 8)
+- Every widget carries a one-line `brief` plus a long `desc`. The brief is
+  the gray label on each Settings row and the hover tooltip in the main
+  window; `desc` remains the fallback. The ⓘ button edits both in a rebuilt
+  sheet with a real 3-line description box.
 
-### Defaults mirror the maintainer's configuration
-- Built-in defaults (appearance, refresh interval, graph window, window
-  size, widget order, status-bar flags) compile in from his `settings.json`
-  and are re-synced at every release prep; `settings-example.json` in this
-  archive is his live configuration, 13 indicators included.
-- The two new widgets append to the widget catalog, so existing settings
-  files pick them up automatically on next load.
+### Where the v0.15 notes went
+The Memory Errors / System Errors release notes stay in the git history and
+in the condensed "What's new in v0.15" block of README.md; this file tracks
+the current release, as before.
 
 ## Compatibility
 Apple Silicon Macs, macOS 13+. Built with Command Line Tools only
@@ -81,4 +55,4 @@ Apple Silicon Macs, macOS 13+. Built with Command Line Tools only
 window closed.
 
 ## Asset
-`MacNativeMonitor-v0.15.0.zip` — SHA-256 published on the release page.
+`MacNativeMonitor-v0.16.0.zip` — SHA-256 published on the release page.

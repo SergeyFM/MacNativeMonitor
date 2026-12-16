@@ -27,7 +27,10 @@ pitfalls hit along the way.
 | `GPU.swift` | GPU system memory + utilization | macmon `gpu_memory()`; utilization from the same `PerformanceStatistics` dict — key `Device Utilization %` (found by probing the service on this machine; configurable via `gpuUtilKey`) |
 | `Frequency.swift` | P/E-cluster + GPU clocks (MHz) | IOReport Core Perf States state residency × `AppleARMIODevice voltage-states*-sram` frequency tables (macmon's SoC-info source); cluster membership from core topology; validated against `macmon` frequency output; GPU-side probes in `research/gpu-absolute-parameters.md` |
 | `Network.swift` | rx/tx bytes | macmon `net_bytes()` (IFMIB_IFDATA 64-bit) |
-| `Disk.swift` | volume capacity + I/O rates | `statfs` + macmon `disk_bytes()` |
+| `Disk.swift` | volume capacity + I/O rates | `statfs` + macmon `disk_bytes()`; per-volume breakdown via `diskutil apfs list -plist` |
+| `Bandwidth.swift` | DRAM read/write GB/s | IOReport AMC counters (macmon's AMC branch); ceilings validated against a 16-thread memcpy bench (see v0.16 notes below) |
+| `SMC.swift` | shared SMC reader | SwiftTempBar `IOConnectCallStructMethod` path (kernel index 2, cmd 9/5, 80-byte structs); fans `F<i>Ac/Mn/Mx` + wall power `PDTR` |
+| `Errors.swift` | unified-log E/F census + memory-error ledger | `log show` 15 s slices (overlap-weighted 60 s window); `memory_errors.db` `ecc_errors_v2` via `sudo -n sqlite3` (voltry-mac recipe) + `system_profiler SPMemoryDataType` ECC tables on Intel |
 | `Processes.swift` | process table | libproc (`proc_listpids`, `proc_pidinfo`, `proc_pid_rusage`) — htop/nvtop convention |
 
 ## Validation on this machine (M2 Ultra, 24C/64GB, macOS 26.7)
@@ -59,9 +62,11 @@ Probe runs + `macmon pipe` oracle, 2026-12-08:
   apart (probe2). IOHID temperature sensors likewise report `gpuCount: 0`
   (only PMU tdev/tdie CPU sensors + 28 "other"). The temperature widget keeps
   a CPU series here and draws a GPU series only on machines that report one.
-- **GPU frequency still not located** (roadmap): candidates are
-  `SoC Stats/Events/DIE_<d>_MGPU<k>_{ADCLK_TRG,DITHR_TRG,EXT_TRG0..2}`
-  `[24Mticks]` counters; conversion unvalidated.
+- **GPU frequency located and shipped (v0.12)** — the `SoC Stats/Events/
+  DIE_<d>_MGPU*` 24M-tick candidates were superseded: `GPU Stats|GPU
+  Performance States` residency × `voltage-states9` DVFS table gives the
+  GPU MHz curve (oracle 1390 MHz), and `Sources/Frequency.swift` plots it.
+  The 24M-tick counters remain unvalidated and unused.
 
 ## Pitfalls (learned the hard way)
 
@@ -109,7 +114,7 @@ census ×2, macmon oracle cross-check). Summary of what it settled:
   `PMU TP*s/TP*g` package sensors remain as "other".
 - **Memory bandwidth**: IOReport AMC counters (255 channels).
 
-### Verified, NOT yet implemented (next-cycle candidates)
+### Verified — shipped in v0.12 (were next-cycle candidates)
 - **Per-core + P/E-cluster CPU frequency MHz** (biggest gap vs macmon):
   IOReport `CPU Stats|CPU Core Performance States` — 24 residency channels
   `DIE_<d>_{E,P}CPU_CPU<n>` with states IDLE + V-state names, 24M ticks —
@@ -119,10 +124,11 @@ census ×2, macmon oracle cross-check). Summary of what it settled:
   pairs freq-u32@0 / volt-u32@4, MHz = freq/1e6 (macmon `get_dvfs_mhz`).
   Non-`-sram` copies have freq=0 — must use the `-sram` variants. Oracle
   cross-check: pcpu 3501 / ecpu 2200 MHz. Method: per-state residency
-  deltas → Σ(state×freq)/Δt over the interval.
+  deltas → Σ(state×freq)/Δt over the interval. Shipped as
+  `Sources/Frequency.swift` + the per-cluster + GPU frequency chart.
 - **GPU frequency MHz**: same machinery — `GPU Stats|GPU Performance States`
   (GPUPH/BSTGPUPH states OFF,P1..P8) × `voltage-states9` (9 states, max
-  1398 MHz). Oracle: gpu_freq 1390 MHz.
+  1398 MHz). Oracle: gpu_freq 1390 MHz. Shipped in v0.12/v0.14.
 - **P/E cluster topology labels**: sysctl `hw.perflevel0.name`
   (=Performance, 16 cores, l2c 16 MB) / `hw.perflevel1.name`
   (=Efficiency, 8 cores, l2c 4 MB) — static, for per-core UI grouping.
@@ -142,3 +148,43 @@ census ×2, macmon oracle cross-check). Summary of what it settled:
   Events (186 ch), PPM ferocity counters: nonzero/zero but semantics
   unverified — skipped deliberately.
 - SMC die temps (Tp09/Tp0A/…, Tf0A/…) duplicate IOHID sensors — skip.
+
+## v0.16 status-line research (2026-12-16)
+
+The menu-bar readout went through five user-driven rounds (v0.16b→h); the
+findings that settled the design:
+
+- **Icon convention**: menu-bar monitors (Stats, iStat Menus, osx_stats_nano)
+  standardize on monochrome **SF Symbols** at small sizes — `cpu`,
+  `memorychip`, `display`, `network`, `bolt` are the documented set. As
+  `NSTextAttachment` runs they render template-tinted like the rest of the
+  menu bar; emoji cannot (multi-cell colored glyphs with their own side
+  bearings → uneven icon→value gaps). Shipped map: `bolt.fill` power, `cpu`,
+  `display` GPU, `thermometer`, `fanblades`, `network`, `memorychip` RAM,
+  `gauge.with.needle` bandwidth, `internaldrive` disks.
+- **Font**: probe before picking — measure digit advances with
+  `("00000" as NSString).size(withAttributes: [.font: f])` and require
+  TABULAR digits (0/1/9 equal advance; the constant-width-field guarantee
+  depends on it). Results at menu-bar size: monospacedSystemFont 6.8
+  px/digit, AvenirNextCondensed-Medium 4.8 (−25 %, tabular confirmed);
+  SF Compact/Condensed are not addressable by `NSFont(name:)` on this Mac.
+  Line width fell 806 → 690 → 434 px across the rounds.
+- **Vertical centering**: the status-button cell PINS the text baseline —
+  attachment height does not re-center the line. Two levers only: per-run
+  `.baselineOffset` (slides the text run; negative LOWERS — measured) and
+  the attachment's `bounds.origin.y`. One shared offset cannot center every
+  symbol: each SF Symbol keeps its ink at a different place in its image
+  box (the drive glyph's platters sit low), so each symbol's alpha bounding
+  box is measured at runtime (`symbolInkCenter`, cached) and its offset
+  derived so ink centers coincide; `cpu` is the visually verified
+  reference. Verified by dark-pixel band probes on 1× captures + 4× vision.
+- **Power disagreement (v0.16h)**: the status part led with the IOReport
+  chip aggregate while the POWER card headline leads with SMC `PDTR` wall
+  total — same ⚡ icon, different numbers (≈62 W vs ≈101 W at the same
+  tick). Both surfaces now read `dcInWatts ?? chipWatts`; the 5 s smoothing
+  ring explains any residual transient difference.
+- **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
+  never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
+  CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport
+  AMC counters agree with the memcpy totals in the same units, so low
+  desktop readings (3–30 GB/s idle, 300–400 compute) are honest.

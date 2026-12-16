@@ -1,8 +1,8 @@
 {
   "appearance": "light",
   "graphAvgPoints": true,
-  "graphPadding": 12.0,
-  "graphWindowSeconds": 60.0,
+  "graphPadding": 24.0,
+  "graphWindowSeconds": 60,
   "refreshInterval": 0.5,
   "schemaVersion": 10,
   "sensors": {
@@ -162,6 +162,6 @@
       "visible": true
     }
   ],
-  "windowHeight": 977,
-  "windowWidth": 1144
+  "windowHeight": 970,
+  "windowWidth": 1145
 }

@@ -148,7 +148,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                                  target: self, action: #selector(graphAvgChanged(_:)))
         avgRow.addArrangedSubview(avgLabel)
         avgRow.addArrangedSubview(graphAvgCheck)
-        avgRow.addArrangedSubview(hintLabel("bucket-average so 3 h / 6 h lines stay readable"))
+        avgRow.addArrangedSubview(hintLabel("bucket-average so long timeframes stay readable"))
         content.addArrangedSubview(avgRow)
 
         // v0.16l: extra padding around every plot (pt), applied at once.
@@ -157,13 +157,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         padRow.spacing = 8
         let padLabel = fieldLabel("Graph padding (pt):")
         padLabel.widthAnchor.constraint(equalToConstant: 170).isActive = true
-        graphPaddingField = NSTextField(string: "12")
+        graphPaddingField = NSTextField(string: "24")
         graphPaddingField.widthAnchor.constraint(equalToConstant: 70).isActive = true
         graphPaddingField.target = self
         graphPaddingField.action = #selector(graphPaddingChanged)
         padRow.addArrangedSubview(padLabel)
         padRow.addArrangedSubview(graphPaddingField)
-        padRow.addArrangedSubview(hintLabel("0…32, space around every plot"))
+        padRow.addArrangedSubview(hintLabel("0…64 pt gap before the card border"))
         content.addArrangedSubview(padRow)
 
         let smoothRow2 = NSStackView()
@@ -817,7 +817,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc private func graphPaddingChanged() {
         let v = Double(graphPaddingField.stringValue.replacingOccurrences(of: ",", with: "."))
         guard let v else { return }
-        let clamped = min(max(v, 0), 32)
+        let clamped = min(max(v, 0), 64)
         if clamped != store.settings.graphPadding {
             store.apply({ $0.graphPadding = clamped })
         }

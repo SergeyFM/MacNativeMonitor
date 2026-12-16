@@ -204,13 +204,15 @@ findings that settled the design:
   every sample is drawn raw. Settings ▸ General checkbox (schema 9) turns
   it off; the toolbar control is `[-] <the real dropdown> [+]` in a
   fixed-width slot so the presets step and jump without resizing.
-- **Graph ergonomics (v0.16l)**: plot padding became a setting (pt, added
-  to all four plot insets — measured 62 → 74 px plot left edge at pad 24);
-  "Smooth graphs" off restores the classic stepped curve (no inter-sample
-  scroll, head rests on the last sample); 15 s / 12 h / 24 h joined the
-  preset list and the ring cap went 45 000 → 180 000 samples so a 24 h
-  window at 0.5 s holds its full 172 800 samples. Graphs now observe
-  `.settingsDidChange` so any of these repaint on the spot.
+- **Graph ergonomics (v0.16l/m)**: "Smooth graphs" off restores the classic
+  stepped curve (no inter-sample scroll, head rests on the last sample);
+  15 s / 12 h / 24 h joined the preset list and the ring cap went 45 000 →
+  180 000 samples so a 24 h window at 0.5 s holds its full 172 800 samples.
+  Graphs observe `.settingsDidChange` so any of these repaint on the spot.
+  The padding setting first went to all four insets (v0.16l) and simply
+  shrank every graph; it now IS the right-edge clearance — the gap between
+  the last value and the card border (0…64 pt, default 24; measured 544 →
+  568 px plot right edge at 24 → 0).
 - **DRAM bandwidth ceilings (M2 Ultra)**: the 800 GB/s spec is bus peak,
   never an operating point. Measured: GPU stream ~734–740 GB/s (92 %),
   CPU 16-thread memcpy 340–404 GB/s total (read+write) — and the IOReport

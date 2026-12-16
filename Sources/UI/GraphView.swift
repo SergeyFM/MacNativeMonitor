@@ -135,24 +135,23 @@ final class GraphView: NSView {
     // v0.6: the plot's horizontal insets are shared with PerCoreView so the
     // per-core bars line up vertically with the graphs above/below them, and
     // so nothing (chips, labels) is ever drawn past the right edge.
-    /// v0.16l: optional breathing room around the plot (Settings ▸ General
-    /// "Graph padding", pt) — added to all four plot insets on top of the
-    /// base margins below.
+    /// v0.16m: padding = the clearance between the last value (the head) and
+    /// the plot's right edge / card border — and the ONLY place it applies.
+    /// (v0.16l added it to all four insets, which just shrank every graph.)
     static var padding: CGFloat {
-        CGFloat(max(0, min(32, SettingsStore.shared.settings.graphPadding)))
+        CGFloat(max(0, min(64, SettingsStore.shared.settings.graphPadding)))
     }
-    static var plotLeftMargin: CGFloat { 36 + padding }
+    static let plotLeftMargin: CGFloat = 36
     /// v0.16j: the plot stops well before the card border — the newest value
     /// (and the "now" head) used to end 6 pt from the edge and read as
-    /// touching it.
-    static var plotRightMargin: CGFloat { 24 + padding }
+    /// touching it. v0.16m: this gap IS the padding setting.
+    static var plotRightMargin: CGFloat { padding }
 
     /// The plotting area (excludes the y-axis label gutter and x-axis strip).
     private var plotRect: NSRect {
-        let p = Self.padding
-        return NSRect(x: Self.plotLeftMargin, y: 3 + p,
-                      width: bounds.width - Self.plotLeftMargin - Self.plotRightMargin,
-                      height: bounds.height - 14 - 3 - 2 * p)
+        NSRect(x: Self.plotLeftMargin, y: 3,
+               width: bounds.width - Self.plotLeftMargin - Self.plotRightMargin,
+               height: bounds.height - 14 - 3)
     }
 
     init(fixedMax: Double? = nil,

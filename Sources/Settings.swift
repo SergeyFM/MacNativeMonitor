@@ -246,9 +246,9 @@ struct MonitorSettings: Codable, Equatable {
     /// 6 h window stays a readable line instead of a noise band (off draws
     /// every raw sample). On by default; Settings → General checkbox.
     var graphAvgPoints = true
-    /// v0.16l: extra padding (pt) around every plot inside its card.
-    /// 0…32; Settings → General field.
-    var graphPadding: Double = 12
+    /// v0.16l/m: clearance (pt) between the last value of a graph and the
+    /// right plot edge / card border. 0…64, default 24; Settings → General.
+    var graphPadding: Double = 24
     /// v0.16l: smooth graphs on/off — on interpolates between samples (the
     /// line keeps moving and extrapolates its newest segment); off renders
     /// the classic stepped curve that moves only on sampler ticks.
@@ -307,7 +307,7 @@ struct MonitorSettings: Codable, Equatable {
         graphWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .graphWindowSeconds) ?? 60
         statusSmoothSeconds = try c.decodeIfPresent(Double.self, forKey: .statusSmoothSeconds) ?? 5
         graphAvgPoints = try c.decodeIfPresent(Bool.self, forKey: .graphAvgPoints) ?? true
-        graphPadding = try c.decodeIfPresent(Double.self, forKey: .graphPadding) ?? 12
+        graphPadding = try c.decodeIfPresent(Double.self, forKey: .graphPadding) ?? 24
         smoothGraphs = try c.decodeIfPresent(Bool.self, forKey: .smoothGraphs) ?? true
         sensors = try c.decodeIfPresent(SensorConfig.self, forKey: .sensors) ?? SensorConfig()
         widgets = try c.decodeIfPresent([WidgetConfig].self, forKey: .widgets) ?? WidgetCatalog.defaultWidgets()
@@ -334,7 +334,7 @@ struct MonitorSettings: Codable, Equatable {
     mutating func sanitize() {
         if !["system", "dark", "light"].contains(appearance) { appearance = "system" }
         refreshInterval = min(max(refreshInterval, 0.2), 30.0)
-        graphPadding = min(max(graphPadding, 0), 32)
+        graphPadding = min(max(graphPadding, 0), 64)
         graphWindowSeconds = min(max(graphWindowSeconds, MonitorSettings.minGraphWindow), MonitorSettings.maxGraphWindow)
         if !MonitorSettings.smoothOptions.contains(where: { $0.seconds == statusSmoothSeconds }) {
             statusSmoothSeconds = MonitorSettings.smoothOptions.min(by: {

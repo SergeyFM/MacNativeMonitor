@@ -130,20 +130,28 @@ struct WidgetConfig: Codable, Equatable {
     /// the catalog default on decode, so existing installs get useful
     /// descriptions immediately.
     var desc: String
+    /// v0.16d: one-line brief description — a second field per indicator,
+    /// shown as a gray label on the Settings widget row and used for the
+    /// hover tooltip in the main window (the long `desc` stays as the
+    /// fallback when the brief is empty). Tolerant decode: pre-v0.16d files
+    /// fall back to the catalog default.
+    var brief: String
 
-    enum CodingKeys: String, CodingKey { case id, title, visible, menuBar, desc }
+    enum CodingKeys: String, CodingKey { case id, title, visible, menuBar, desc, brief }
 
-    init(id: String, title: String, visible: Bool, menuBar: Bool = false, desc: String = "") {
+    init(id: String, title: String, visible: Bool, menuBar: Bool = false, desc: String = "", brief: String = "") {
         self.id = id
         self.title = title
         self.visible = visible
         self.menuBar = menuBar
         self.desc = desc
+        self.brief = brief
     }
 
     // Tolerant decode: v0.2 files have no `menuBar` key — fall back to the
     // catalog default for that widget instead of failing the whole file.
     // v0.10: same for `desc` (id decodes first, so its default is available).
+    // v0.16d: same for `brief`.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -151,6 +159,7 @@ struct WidgetConfig: Codable, Equatable {
         visible = try c.decodeIfPresent(Bool.self, forKey: .visible) ?? true
         menuBar = try c.decodeIfPresent(Bool.self, forKey: .menuBar) ?? WidgetCatalog.defaultMenuBar(for: id)
         desc = try c.decodeIfPresent(String.self, forKey: .desc) ?? WidgetCatalog.defaultDesc(for: id)
+        brief = try c.decodeIfPresent(String.self, forKey: .brief) ?? WidgetCatalog.defaultBrief(for: id)
     }
 }
 
@@ -163,22 +172,24 @@ enum WidgetCatalog {
     /// Settings form hides their "Status bar" checkbox entirely (v0.5).
     /// v0.10: `descDefault` is the indicator's default description — shown as
     /// a hover tooltip in the main window and editable via the Settings ⓘ.
+    /// v0.16d: `briefDefault` is the one-line brief description — the gray
+    /// label on the Settings widget row and the hover tooltip.
     /// v0.15 (user rule): order, status-bar flags and descriptions mirror the
     /// maintainer's live configuration, so a fresh install starts as his.
-    static let all: [(id: String, title: String, menuBarDefault: Bool, menuBarCapable: Bool, descDefault: String)] = [
-        ("system", "System", false, false, "Chip, core count, macOS version, RAM, uptime and thermal state."),
-        ("power", "Power", true, true, "Power draw in watts: chip total, CPU/GPU rails and wall input."),
-        ("cpu", "CPU", true, true, "Overall CPU load, per-core activity and load history."),
-        ("gpu", "GPU", true, true, "GPU utilization and video memory in use / allocated."),
-        ("network", "Network", false, true, "Network receive/transmit rates and totals since launch."),
-        ("temps", "Temperatures", true, true, "CPU and GPU die temperatures from thermal sensors."),
-        ("fans", "Fans", true, true, "Fan speeds in RPM read from the SMC."),
-        ("memory", "Memory", true, true, "RAM used, wired, compressed, swap and memory pressure."),
-        ("bandwidth", "Memory Bandwidth", false, true, "DRAM read/write traffic (memory bandwidth) in GB/s."),
-        ("disks", "Disks", false, true, "Disk space used, read/write I/O rates and SSD temperature."),
-        ("processes", "Processes", false, false, "Top processes by CPU and memory usage."),
-        ("memerr", "Memory Errors", false, false, "ECC status and memory-error counters: the platform ECC report plus corrected/uncorrectable memory errors seen in the unified log."),
-        ("syserr", "System Errors", false, false, "macOS unified-log health: error and fault counts in the last 60 s, cumulative totals and the newest message."),
+    static let all: [(id: String, title: String, menuBarDefault: Bool, menuBarCapable: Bool, descDefault: String, briefDefault: String)] = [
+        ("system", "System", false, false, "Chip, core count, macOS version, RAM, uptime and thermal state.", "Chip, cores, macOS, RAM, uptime."),
+        ("power", "Power", true, true, "Power draw in watts: chip total, CPU/GPU rails and wall input.", "Watts: chip, CPU/GPU rails, wall."),
+        ("cpu", "CPU", true, true, "Overall CPU load, per-core activity and load history.", "CPU load, per-core activity."),
+        ("gpu", "GPU", true, true, "GPU utilization and video memory in use / allocated.", "GPU utilization and video memory."),
+        ("network", "Network", false, true, "Network receive/transmit rates and totals since launch.", "Network receive/transmit rates."),
+        ("temps", "Temperatures", true, true, "CPU and GPU die temperatures from thermal sensors.", "CPU and GPU die temperatures."),
+        ("fans", "Fans", true, true, "Fan speeds in RPM read from the SMC.", "Fan speeds in RPM."),
+        ("memory", "Memory", true, true, "RAM used, wired, compressed, swap and memory pressure.", "RAM used, compressed, swap, pressure."),
+        ("bandwidth", "Memory Bandwidth", false, true, "DRAM read/write traffic (memory bandwidth) in GB/s.", "DRAM read/write traffic in GB/s."),
+        ("disks", "Disks", false, true, "Disk space used, read/write I/O rates and SSD temperature.", "Disk space and read/write rates."),
+        ("processes", "Processes", false, false, "Top processes by CPU and memory usage.", "Top processes by CPU and memory."),
+        ("memerr", "Memory Errors", false, false, "ECC status and memory-error counters: the platform ECC report plus corrected/uncorrectable memory errors seen in the unified log.", "ECC status and memory-error counts."),
+        ("syserr", "System Errors", false, false, "macOS unified-log health: error and fault counts in the last 60 s, cumulative totals and the newest message.", "Unified-log errors and faults."),
     ]
 
     static func isMenuBarCapable(_ id: String) -> Bool {
@@ -186,7 +197,7 @@ enum WidgetCatalog {
     }
 
     static func defaultWidgets() -> [WidgetConfig] {
-        all.map { WidgetConfig(id: $0.id, title: $0.title, visible: true, menuBar: $0.menuBarDefault, desc: $0.descDefault) }
+        all.map { WidgetConfig(id: $0.id, title: $0.title, visible: true, menuBar: $0.menuBarDefault, desc: $0.descDefault, brief: $0.briefDefault) }
     }
 
     static func title(for id: String) -> String {
@@ -203,6 +214,11 @@ enum WidgetCatalog {
     static func defaultDesc(for id: String) -> String {
         all.first(where: { $0.id == id })?.descDefault ?? ""
     }
+
+    /// v0.16d: default one-line brief description (same fallback contract).
+    static func defaultBrief(for id: String) -> String {
+        all.first(where: { $0.id == id })?.briefDefault ?? ""
+    }
 }
 
 // MARK: - Settings document
@@ -210,7 +226,8 @@ enum WidgetCatalog {
 struct MonitorSettings: Codable, Equatable {
     /// v0.10 (5): per-widget `desc` field — read tolerantly, so files from
     /// older versions load unchanged and gain catalog-default descriptions.
-    static let currentSchemaVersion = 7   // v0.16: statusSmoothSeconds (status-line rolling average)
+    /// v0.16d (8): per-widget `brief` field (one-line description).
+    static let currentSchemaVersion = 8   // v0.16d: widget brief descriptions
 
     var schemaVersion = MonitorSettings.currentSchemaVersion
     /// v0.15 (user rule): the built-in defaults mirror the maintainer's live
@@ -293,7 +310,8 @@ struct MonitorSettings: Codable, Equatable {
         known.subtract(widgets.map(\.id))
         for entry in WidgetCatalog.all where known.contains(entry.id) {
             widgets.append(WidgetConfig(id: entry.id, title: entry.title, visible: true,
-                                        menuBar: entry.menuBarDefault, desc: entry.descDefault))
+                                        menuBar: entry.menuBarDefault, desc: entry.descDefault,
+                                        brief: entry.briefDefault))
         }
     }
 

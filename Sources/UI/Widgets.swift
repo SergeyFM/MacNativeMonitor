@@ -1065,6 +1065,18 @@ enum Fmt {
         return String(format: "%.0f", b)
     }
 
+    /// v0.16d: status-bar form of `compact` — integer mantissas only, so
+    /// every string is at most 4 characters ("999K", "316M", "2G", "466").
+    /// The unit thresholds carry a half-digit margin so a value that would
+    /// round to four digits promotes a unit instead of stretching the field.
+    static func compactShort(_ b: Double) -> String {
+        if b >= 999_500_000_000 { return String(format: "%.0fT", b / 1e12) }
+        if b >= 999_500_000 { return String(format: "%.0fG", b / 1e9) }
+        if b >= 999_500 { return String(format: "%.0fM", b / 1e6) }
+        if b >= 999.5 { return String(format: "%.0fK", b / 1e3) }
+        return String(format: "%.0f", b)
+    }
+
     static func gb(_ b: Double) -> String {
         String(format: "%.0f GB", b / 1e9)
     }

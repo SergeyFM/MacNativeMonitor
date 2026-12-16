@@ -302,7 +302,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
     }
 
     /// v0.16c: uniform gutter between status-line widgets.
-    private static let statusGutter = "   "
+    /// v0.16d: two spaces — the compact line needs less air per join.
+    private static let statusGutter = "  "
 
     /// v0.16: light rolling average for the status line. Each metric keeps a
     /// ring of the last N samples (N = smoothing window / refresh interval)
@@ -362,7 +363,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
             case "memory":
                 guard let m = s.mem else { return nil }
                 let v = statusSmoother.value("mem", Double(m.usedBytes), capacity: cap)
-                return "🧠" + rpad(String(format: "%.0fG", v / 1e9), 4)
+                // v0.16d: 💭 (memory/recollection) replaces 🧠 — the brain
+                // read as "CPU" next to the 💻 CPU part.
+                return "💭" + rpad(Fmt.compactShort(v), 4)
             case "gpu":
                 guard let g = s.gpu else { return nil }
                 if let u = g.utilPct {
@@ -388,7 +391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
                 // ⇅ read as two stacked arrows) — same rhythm as Disks.
                 let r = statusSmoother.value("bw.r", b.readGBs * 1e9, capacity: cap)
                 let w = statusSmoother.value("bw.w", b.writeGBs * 1e9, capacity: cap)
-                return "💨" + rpad(Fmt.compact(r), 5) + "/" + rpad(Fmt.compact(w), 5)
+                // v0.16d: 4-char integer-mantissa fields (compactShort).
+                return "💨" + rpad(Fmt.compactShort(r), 4) + "/" + rpad(Fmt.compactShort(w), 4)
             case "network":
                 guard let n = s.net else { return nil }
                 // v0.16: globe icon + a simple "R/W" pair (was bare ↓/↑ arrows);
@@ -396,7 +400,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
                 // its read value instead of floating away from it.
                 let r = statusSmoother.value("net.r", n.rxBytesPerSec, capacity: cap)
                 let t = statusSmoother.value("net.t", n.txBytesPerSec, capacity: cap)
-                return "🌐" + rpad(Fmt.compact(r), 5) + "/" + rpad(Fmt.compact(t), 5)
+                // v0.16d: 4-char integer-mantissa fields (compactShort).
+                return "🌐" + rpad(Fmt.compactShort(r), 4) + "/" + rpad(Fmt.compactShort(t), 4)
             case "fans":
                 guard let f = s.fans, !f.isEmpty else { return nil }
                 let rpms = f.enumerated().map { i, fan in
@@ -414,8 +419,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSW
                 let fv = statusSmoother.value("disk.free", free, capacity: cap)
                 let rv = statusSmoother.value("disk.r", r, capacity: cap)
                 let wv = statusSmoother.value("disk.w", w, capacity: cap)
-                return "💾" + rpad(Fmt.compact(fv), 6) + " "
-                    + rpad(Fmt.compact(rv), 5) + "/" + rpad(Fmt.compact(wv), 5)
+                // v0.16d: 4-char integer-mantissa sub-fields (compactShort);
+                // free space loses its decimal (98G, not 97.6G) on purpose.
+                return "💾" + rpad(Fmt.compactShort(fv), 4) + " "
+                    + rpad(Fmt.compactShort(rv), 4) + "/" + rpad(Fmt.compactShort(wv), 4)
             default:
                 return nil
             }

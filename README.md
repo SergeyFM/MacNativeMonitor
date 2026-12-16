@@ -222,6 +222,7 @@ model can be shipped to another.
 - [x] v0.15 — Memory Errors & System Errors widgets (memory_errors.db ledger + ECC surfaces probed; incremental unified-log scan with overlap-weighted 60 s window + error-list window: source & timeframe filters, hover-tipped columns, expandable rows, per-row web search), `host_statistics64` count fix, built-in defaults mirror the maintainer's live settings
 - [x] v0.16 — status line: Disks indicator = boot-volume free space + read/write rates, Network = globe icon with a simple `R/W` pair, Memory Bandwidth = read/write pair instead of a summed total; rolling-average smoothing for every menu-bar value with a Settings ▸ General window popup (schema 7)
 - [x] v0.16c — status-line polish: even inter-widget gutters, constant-width right-aligned fields (the line no longer slides when a value changes digit count), 🧠 Memory + 💨 Bandwidth icons, smaller menu-bar font
+- [x] v0.16d — brief description per indicator (gray label on the Settings row, hover tooltip in the main window; ⓘ edits brief + long description, schema 8); compact status line (2-space gutter, 4-char integer-mantissa fields, ~15 % narrower); 💭 replaces the Memory brain icon
 - [ ] next — battery, window profiles (named size/placement presets), per-process network, launch-at-login, signed + notarized releases, GPU absolute parameters (Renderer/Tiler utilization, P-state + throttle reasons, memory latency — researched in [research/gpu-absolute-parameters.md](research/gpu-absolute-parameters.md))
 
 ## Credits / prior art

@@ -19,6 +19,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// v0.6: draggable widget rows — drag a row up/down to reorder; the main
     /// window and the status bar follow the new order (saved with Save).
     private var widgetRows: [String: WidgetRowView] = [:]
+    /// v0.16d: per-widget gray brief-description label on the settings row —
+    /// refreshed in place when the ⓘ editor saves a new brief.
+    private var briefLabels: [String: NSTextField] = [:]
     /// Throttle for live order commits during a drag (the drop commit always goes through).
     private var lastOrderCommit = Date.distantPast
     private var stringFields: [String: NSTextField] = [:]   // SensorConfig key path string → field
@@ -137,8 +140,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             "indicator for that metric to the menu-bar status line.\n" +
             "Drag a row (⠿ handle or row background) to reorder — the main window\n" +
             "and the status bar follow the new order.\n" +
-            "ⓘ edits an indicator's description — it shows as a tooltip when you\n" +
-            "hover its values in the main window.", maxLines: 0))
+            "The gray text on each row is the indicator's brief description.\n" +
+            "ⓘ edits it (and the long description) — the brief shows as a\n" +
+            "tooltip when you hover the indicator in the main window.", maxLines: 0))
         // v0.6: rows are draggable and built in the STORED order (what the
         // user last saved / Cancel reverted to), not catalog order.
         let catalogEntries = Dictionary(uniqueKeysWithValues: WidgetCatalog.all.map { ($0.id, $0) })
@@ -181,6 +185,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             infoButton.identifier = NSUserInterfaceItemIdentifier(entry.id)
             row.addArrangedSubview(check)
             row.addArrangedSubview(infoButton)
+            // v0.16d: the brief description as a second visible field on the
+            // row — gray one-liner between the ⓘ and the Status-bar checkbox.
+            let briefLabel = NSTextField(labelWithString:
+                (store.settings.widgets.first(where: { $0.id == entry.id })?.brief).map { !$0.isEmpty ? $0 : WidgetCatalog.defaultBrief(for: entry.id) } ?? WidgetCatalog.defaultBrief(for: entry.id))
+            briefLabel.font = NSFont.systemFont(ofSize: 10)
+            briefLabel.textColor = .tertiaryLabelColor
+            briefLabel.lineBreakMode = .byTruncatingTail
+            briefLabels[entry.id] = briefLabel
+            row.addArrangedSubview(briefLabel)
             let spacer = NSView()
             spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
             spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -488,7 +501,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                          menuBar: WidgetCatalog.isMenuBarCapable(entry.id)
                              ? (menuBarChecks[entry.id]?.state == .on)
                              : (prevMenuBar[entry.id] ?? false),
-                         desc: entry.descDefault))
+                         desc: entry.descDefault, brief: entry.briefDefault))
         }
         s.widgets = orderedWidgets
         for (k, f) in stringFields {
@@ -808,29 +821,49 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// v0.10: small editor for an indicator's description. The text shows as
     /// a hover tooltip over the indicator's values in the main window. Like
     /// every other edit it goes into the live settings — Save to keep.
+    /// v0.16d: the sheet edits BOTH fields — the long description and the
+    /// one-line brief; the brief is what the row label and the main-window
+    /// hover tooltip show.
     @objc private func editDescription(_ sender: NSButton) {
         guard let window, let id = sender.identifier?.rawValue, !id.isEmpty else { return }
         let cfg = store.settings.widgets.first(where: { $0.id == id })
         let current = cfg?.desc ?? WidgetCatalog.defaultDesc(for: id)
+        let currentBrief = (cfg?.brief.isEmpty ?? true) ? WidgetCatalog.defaultBrief(for: id) : (cfg?.brief ?? "")
         let title = cfg?.title ?? WidgetCatalog.title(for: id)
 
         let alert = NSAlert()
         alert.messageText = "Describe \"\(title)\""
-        alert.informativeText = ("Short text shown as a tooltip when hovering this indicator's\n"
-            + "values in the main window. Leave empty for no tooltip.")
-        let field = NSTextField(string: current)
-        field.frame = NSRect(x: 0, y: 0, width: 340, height: 22)
-        alert.accessoryView = field
+        alert.informativeText = ("The brief shows as the gray label on this row and as the\n"
+            + "tooltip when you hover the indicator in the main window.\n"
+            + "The long description is the fallback when the brief is empty.")
+        let descField = NSTextField(string: current)
+        descField.frame = NSRect(x: 0, y: 0, width: 340, height: 22)
+        let briefField = NSTextField(string: currentBrief)
+        briefField.frame = NSRect(x: 0, y: 0, width: 340, height: 22)
+        let descCap = NSTextField(labelWithString: "Description:")
+        descCap.font = NSFont.systemFont(ofSize: 10)
+        descCap.textColor = .secondaryLabelColor
+        let briefCap = NSTextField(labelWithString: "Brief description (tooltip):")
+        briefCap.font = NSFont.systemFont(ofSize: 10)
+        briefCap.textColor = .secondaryLabelColor
+        let stack = NSStackView(views: [descCap, descField, briefCap, briefField])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 3
+        alert.accessoryView = stack
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
+        alert.window.initialFirstResponder = descField
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
-            let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = descField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let brief = briefField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             self.store.apply({ s in
                 guard let i = s.widgets.firstIndex(where: { $0.id == id }) else { return }
                 s.widgets[i].desc = String(text.prefix(140))
+                s.widgets[i].brief = String(brief.prefix(80))
             }, widgetsChanged: true) // main window re-reads the text when it rebuilds
+            self.briefLabels[id]?.stringValue = brief.isEmpty ? WidgetCatalog.defaultBrief(for: id) : brief
             self.flash(status: "Description updated — Save to keep")
         }
     }

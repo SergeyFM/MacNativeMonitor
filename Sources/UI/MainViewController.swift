@@ -127,8 +127,9 @@ final class MainViewController: NSViewController {
             w.history = history
             let cardView = w.makeCard()
             // v0.10: the indicator's description shows as a hover tooltip
-            // over its values in the main window.
-            applyToolTip(cfg.desc, to: cardView)
+            // over its values in the main window. v0.16d: the one-line BRIEF
+            // is the tooltip; the long description is the fallback.
+            applyToolTip(cfg.brief.isEmpty ? cfg.desc : cfg.brief, to: cardView)
             built.append((w, cardView))
             widgets.append(w)
         }
